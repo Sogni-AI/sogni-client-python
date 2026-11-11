@@ -690,7 +690,8 @@ async def test_seed_audio_quote_request_and_completed_artifact(edition: str | No
         await job.get_seed_audio_artifact_url("missing")
 
 
-def test_speech_request_keeps_voice_controls_and_clone_reference() -> None:
+@pytest.mark.parametrize("full_text", [True, False])
+def test_speech_request_keeps_voice_controls_and_clone_reference(full_text: bool) -> None:
     message = create_job_request_message(
         "speech-1",
         {
@@ -703,6 +704,7 @@ def test_speech_request_keeps_voice_controls_and_clone_reference() -> None:
             "speaker": "ryan",
             "instruct": "warm and unhurried",
             "referenceText": "These are the exact words in the clip.",
+            "fullText": full_text,
             "referenceAudio": True,
             "outputFormat": "wav",
         },
@@ -713,6 +715,7 @@ def test_speech_request_keeps_voice_controls_and_clone_reference() -> None:
     assert keyframe["speaker"] == "ryan"
     assert keyframe["instruct"] == "warm and unhurried"
     assert keyframe["referenceText"] == "These are the exact words in the clip."
+    assert keyframe["fullText"] is full_text
     assert keyframe["hasReferenceAudio"] is True
     assert keyframe["language"] == "Auto"
     assert keyframe["creativity"] == 0.9
@@ -742,6 +745,7 @@ async def test_speech_model_options_expose_voice_controls_without_music_controls
                 "speaker": {"allowed": ["serena", "ryan"], "default": "serena"},
                 "instruct": {"maxLength": 512, "required": False},
                 "referenceText": {"maxLength": 1024},
+                "fullText": {"default": False},
                 "acceptInputAudio": True,
                 "requiresReferenceAudio": True,
             }
@@ -754,6 +758,7 @@ async def test_speech_model_options_expose_voice_controls_without_music_controls
     assert options["speaker"] == {"allowed": ["serena", "ryan"], "default": "serena"}
     assert options["instruct"] == {"maxLength": 512, "required": False}
     assert options["referenceText"] == {"maxLength": 1024}
+    assert options["fullText"] == {"default": False}
     assert options["acceptsReferenceAudio"] is True
     assert options["requiresReferenceAudio"] is True
     assert "duration" not in options
@@ -1846,6 +1851,7 @@ async def test_voice_clone_uploads_reference_audio_and_annotates_its_type() -> N
         number_of_media=1,
         reference_audio=MP3,
         reference_text="These are the exact words in the clip.",
+        full_text=True,
         output_format="wav",
     )
 
@@ -1854,6 +1860,7 @@ async def test_voice_clone_uploads_reference_audio_and_annotates_its_type() -> N
     keyframe = request["keyFrames"][0]
     assert keyframe["hasReferenceAudio"] is True
     assert keyframe["referenceAudioContentType"] == "audio/mpeg"
+    assert keyframe["fullText"] is True
     assert keyframe["referenceText"] == "These are the exact words in the clip."
     assert [
         (call["path"], call["params"]) for call in client.rest.calls if call["method"] == "GET"
