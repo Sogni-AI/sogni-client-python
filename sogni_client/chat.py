@@ -801,6 +801,8 @@ class ChatToolsApi:
         "flux3-image-klein": "flux3_image_klein_sd_int8_convrot",
         # Generation and reference edits share the same model names.
         "seedream-5.5": SEEDREAM_5_5_UNCENSORED_MODEL_ID,
+        # A bare "seedream" names the filtered Seedream family's default, 5.5.
+        "seedream": SEEDREAM_5_5_MODEL_ID,
         "seedream-5.5-standard": SEEDREAM_5_5_MODEL_ID,
         "seedream-5.5-filtered": SEEDREAM_5_5_MODEL_ID,
         "seedream-5.0-pro": SEEDREAM_5_PRO_MODEL_ID,

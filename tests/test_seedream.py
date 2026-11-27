@@ -224,8 +224,8 @@ def test_seedream_selectors_route_generate_and_edit() -> None:
             "Seedream 5.0 Pro Spicy",
         ):
             assert ChatToolsApi._resolve_model(tool_name, {"model": selector}) == SEEDREAM
-        # A bare "seedream" is not claimed for the uncensored model.
-        assert ChatToolsApi._resolve_model(tool_name, {"model": "seedream"}) == "seedream"
+        # A bare "seedream" names filtered Seedream 5.5, never an uncensored model.
+        assert ChatToolsApi._resolve_model(tool_name, {"model": "seedream"}) == "seedream-5-5"
 
 
 @pytest.mark.asyncio
