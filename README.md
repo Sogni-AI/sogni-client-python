@@ -616,7 +616,11 @@ Choose `seedream-5-5` (`SEEDREAM_5_5_MODEL_ID`) or `seedream-5-0-pro`
 (`SEEDREAM_5_PRO_MODEL_ID`) for filtered image generation and edits with up to
 10 `context_images`. Both use Premium Spark on the Fast network. Standard models
 are available with either Sensitive Content Filter setting and require no
-Uncensored agreement.
+Uncensored agreement. Chat tools (`generate_image`, `edit_image`) use them only
+when the call names them: a bare `seedream`, "Seedream 5.5 Standard" or
+"Seedream 5.5 Filtered" selects `seedream-5-5`, and "Seedream 5.0 Pro",
+"Seedream 5 Pro" or "Seedream 5.0 Pro Standard" selects `seedream-5-0-pro`.
+"Seedream 5.5" still selects 5.5 Uncensored.
 
 Both versions support layer extraction. Seedream 5.5 also supports transparency,
 layer count controls and text recognition. For a 4K landscape image, pass
