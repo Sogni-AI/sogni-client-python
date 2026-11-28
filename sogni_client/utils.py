@@ -421,17 +421,24 @@ BIREFNET_BACKGROUND_REMOVAL_MODEL_ID = "birefnet_image_background_removal_fp16"
 SEEDREAM_5_PRO_UNCENSORED_MODEL_ID = "seedream-5-0-pro-uncensored"
 #: Seedream 5.5 Uncensored: ByteDance's Seedream 5.5 with Seedream 5.0 Pro
 #: Uncensored's contract (text-to-image, 1-10 reference edits and the same
-#: one-time agreement), plus sizes up to 4,624,220 pixels, transparent
+#: one-time agreement), plus sizes up to 8,294,400 pixels, transparent
 #: backgrounds (``seedream_background``) and up to 99 decomposition layers with
 #: optional text recognition. Chat tools use it only when the call names it.
 SEEDREAM_5_5_UNCENSORED_MODEL_ID = "seedream-5-5-uncensored"
+SEEDREAM_5_PRO_MODEL_ID = "seedream-5-0-pro"
+SEEDREAM_5_5_MODEL_ID = "seedream-5-5"
 _SEEDREAM_MODEL_IDS = frozenset(
-    {SEEDREAM_5_PRO_UNCENSORED_MODEL_ID, SEEDREAM_5_5_UNCENSORED_MODEL_ID}
+    {
+        SEEDREAM_5_PRO_MODEL_ID,
+        SEEDREAM_5_5_MODEL_ID,
+        SEEDREAM_5_PRO_UNCENSORED_MODEL_ID,
+        SEEDREAM_5_5_UNCENSORED_MODEL_ID,
+    }
 )
 
 
 def is_seedream_model(model_id: str | None) -> bool:
-    """Whether ``model_id`` is a Seedream image model (Seedream 5.0 Pro Uncensored or Seedream 5.5 Uncensored)."""
+    """Whether ``model_id`` is a Standard or Uncensored Seedream image model."""
 
     return model_id in _SEEDREAM_MODEL_IDS
 

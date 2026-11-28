@@ -26,7 +26,9 @@ from .events import EventEmitter
 from .projects import HAPPYHORSE_RETIRED_MESSAGE, ProjectsApi
 from .transport import SWITCH_CONNECTION, ApiClient
 from .utils import (
+    SEEDREAM_5_5_MODEL_ID,
     SEEDREAM_5_5_UNCENSORED_MODEL_ID,
+    SEEDREAM_5_PRO_MODEL_ID,
     SEEDREAM_5_PRO_UNCENSORED_MODEL_ID,
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
@@ -797,9 +799,13 @@ class ChatToolsApi:
         "flux3-klein": "flux3_image_klein_sd_int8_convrot",
         "flux-3-image-klein": "flux3_image_klein_sd_int8_convrot",
         "flux3-image-klein": "flux3_image_klein_sd_int8_convrot",
-        # Seedream 5.0 Pro Uncensored serves generate_image and edit_image (1-10
-        # references). Every selector names the uncensored model: no standard
-        # Seedream ships, and a bare "seedream" is left free for one.
+        # Generation and reference edits share the same model names.
+        "seedream-5.5": SEEDREAM_5_5_UNCENSORED_MODEL_ID,
+        "seedream-5.5-standard": SEEDREAM_5_5_MODEL_ID,
+        "seedream-5.5-filtered": SEEDREAM_5_5_MODEL_ID,
+        "seedream-5.0-pro": SEEDREAM_5_PRO_MODEL_ID,
+        "seedream-5-pro": SEEDREAM_5_PRO_MODEL_ID,
+        "seedream-5.0-pro-standard": SEEDREAM_5_PRO_MODEL_ID,
         "seedream-5-pro-uncensored": SEEDREAM_5_PRO_UNCENSORED_MODEL_ID,
         "seedream-5.0-pro-uncensored": SEEDREAM_5_PRO_UNCENSORED_MODEL_ID,
         "seedream-uncensored": SEEDREAM_5_PRO_UNCENSORED_MODEL_ID,
@@ -1049,8 +1055,7 @@ class ChatToolsApi:
             elif name == "generate_music":
                 model_id = next(m for m in music_order if m in available)
             else:
-                # Seedream 5.0 Pro Uncensored needs a one-time agreement and is
-                # Spark-only, so it is chosen only when the call names it.
+                # Seedream models are selected explicitly by name.
                 model_id = max(
                     (
                         model

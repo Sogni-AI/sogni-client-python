@@ -53,7 +53,9 @@ from .utils import (
     PIXAL3D_MULTIVIEW_IMAGE_TO_3D_MODEL_ID,
     PIXAL3D_ORBIT_VIEW_SLOTS,
     SAM3_IMAGE_SEGMENT_MODEL_ID,
+    SEEDREAM_5_5_MODEL_ID,
     SEEDREAM_5_5_UNCENSORED_MODEL_ID,
+    SEEDREAM_5_PRO_MODEL_ID,
     as_result_media_kind,
     calculate_video_frames,
     detect_content_type,
@@ -709,14 +711,11 @@ def _validate_gpt_image_options(params: dict[str, Any]) -> None:
 
 
 _SEEDREAM_MAX_CONTEXT_IMAGES = 10
-# Output limits: 921,600 (1280x720) pixels up to 4,194,304 (2048x2048) on 5.0
-# Pro and 4,624,220 (2048x2048x1.1025) on 5.5, at an aspect ratio from 1:16 to
-# 16:1. Together they bound each edge to 240-8192 px on 5.0 Pro (3840x240 and
-# 8192x512 are the extremes) and 240-8595 px on 5.5 (8595x538).
+# Both 5.5 models can reach 11520x720 at the 16:1 aspect limit.
 _SEEDREAM_MIN_PIXELS = 921_600
 _SEEDREAM_MAX_PIXELS = 4_194_304
-_SEEDREAM_5_5_MAX_PIXELS = 4_624_220
-_SEEDREAM_5_5_MAX_EDGE = 8595
+_SEEDREAM_5_5_MAX_PIXELS = 8_294_400
+_SEEDREAM_5_5_MAX_EDGE = 11_520
 _SEEDREAM_MAX_ASPECT_RATIO = 16
 _SEEDREAM_LAYER_SIZES = ("1K", "1.5K", "2K")
 _SEEDREAM_BACKGROUNDS = ("opaque", "transparent", "auto")
@@ -727,6 +726,7 @@ _SEEDREAM_LAYER_OPTIONS = (
     "seedreamLayerMaxImages",
     "seedreamLayerTextRecognition",
 )
+_SEEDREAM_5_5_MODELS = (SEEDREAM_5_5_MODEL_ID, SEEDREAM_5_5_UNCENSORED_MODEL_ID)
 _SEEDREAM_5_5_ONLY_OPTIONS = (
     "seedreamBackground",
     "seedreamLayerMaxImages",
@@ -738,7 +738,7 @@ def _validate_seedream_options(params: dict[str, Any]) -> None:
     """Mirror sogni-client's validateSeedreamOptions: at most 10 non-empty
     references in source order, a custom size inside the model's pixel and
     aspect-ratio limits, the one-reference rule of layer decomposition, and the
-    Seedream 5.5 Uncensored background and layer options. ``None`` is unset."""
+    Seedream 5.5 background and layer options. ``None`` is unset."""
     model_id = params.get("modelId")
     if not is_seedream_model(model_id):
         if any(params.get(option) is not None for option in _SEEDREAM_LAYER_OPTIONS):
@@ -746,11 +746,16 @@ def _validate_seedream_options(params: dict[str, Any]) -> None:
         if params.get("seedreamBackground") is not None:
             raise _api_error(f"seedreamBackground requires {SEEDREAM_5_5_UNCENSORED_MODEL_ID}")
         return
-    is_seedream_55 = model_id == SEEDREAM_5_5_UNCENSORED_MODEL_ID
+    is_seedream_55 = model_id in _SEEDREAM_5_5_MODELS
     if not is_seedream_55:
+        required_model = (
+            SEEDREAM_5_5_MODEL_ID
+            if model_id == SEEDREAM_5_PRO_MODEL_ID
+            else SEEDREAM_5_5_UNCENSORED_MODEL_ID
+        )
         for option in _SEEDREAM_5_5_ONLY_OPTIONS:
             if params.get(option) is not None:
-                raise _api_error(f"{option} requires {SEEDREAM_5_5_UNCENSORED_MODEL_ID}")
+                raise _api_error(f"{option} requires {required_model}")
     contexts = params.get("contextImages")
     if contexts is not None and (
         not isinstance(contexts, list)
@@ -947,7 +952,7 @@ def _custom_image_size_bounds(model_id: str) -> tuple[int, int]:
         return 512, 2048
     if is_gpt_image_model(model_id):
         return 256, 3840
-    if model_id == SEEDREAM_5_5_UNCENSORED_MODEL_ID:
+    if model_id in _SEEDREAM_5_5_MODELS:
         return 240, _SEEDREAM_5_5_MAX_EDGE
     if is_seedream_model(model_id):
         return 240, 8192

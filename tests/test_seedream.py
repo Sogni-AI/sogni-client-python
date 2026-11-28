@@ -1,6 +1,4 @@
-"""Seedream 5.0 Pro Uncensored and Seedream 5.5 Uncensored, in parity with
-sogni-client's scripts/check-seedream-5-pro-uncensored.cjs and
-scripts/check-seedream-5-5-uncensored.cjs."""
+"""Seedream image generation, reference edits, layers, routing and estimates."""
 
 from __future__ import annotations
 
@@ -31,6 +29,8 @@ from tests.test_chat import FakeProjects, tool_call
 from tests.test_projects import FakeClient
 
 SEEDREAM = "seedream-5-0-pro-uncensored"
+STANDARD_PRO = "seedream-5-0-pro"
+STANDARD_55 = "seedream-5-5"
 IMAGE_OPTIONS = {
     "type": "image",
     "sampler": {"allowed": [], "default": None},
@@ -55,11 +55,14 @@ def seedream_request(**params: Any) -> dict[str, Any]:
 
 def test_seedream_identity_is_exported_from_the_package_root() -> None:
     assert sogni_client.SEEDREAM_5_PRO_UNCENSORED_MODEL_ID == SEEDREAM
+    assert sogni_client.SEEDREAM_5_PRO_MODEL_ID == STANDARD_PRO
+    assert sogni_client.SEEDREAM_5_5_MODEL_ID == STANDARD_55
+    assert is_seedream_model(STANDARD_PRO)
+    assert is_seedream_model(STANDARD_55)
     assert sogni_client.is_seedream_model is is_seedream_model
     assert sogni_client.isSeedreamModel is is_seedream_model
     assert is_seedream_model(SEEDREAM)
     for other in (
-        "seedream-5-0-pro",
         "seedream-5-0-flash-uncensored",
         "seedream-5-0-pro-uncensored-v2",
         "seedream",
@@ -117,13 +120,14 @@ def test_seedream_sizes_outside_the_limits_are_refused() -> None:
     )
 
 
-def test_seedream_takes_up_to_ten_references_and_no_negative_prompt() -> None:
-    keyframe = seedream_request(contextImages=[PNG] * 10, negativePrompt="blurry")
+@pytest.mark.parametrize("model_id", [SEEDREAM, STANDARD_PRO, STANDARD_55])
+def test_seedream_takes_up_to_ten_references_and_no_negative_prompt(model_id: str) -> None:
+    keyframe = seedream_request(modelId=model_id, contextImages=[PNG] * 10, negativePrompt="blurry")
     assert keyframe["hasContextImage10"] is True
     assert "negativePrompt" not in keyframe
     for contexts in ([PNG] * 11, [PNG, None]):
         with pytest.raises(ApiError, match="up to 10 non-empty reference images in source order"):
-            seedream_request(contextImages=contexts)
+            seedream_request(modelId=model_id, contextImages=contexts)
     # GPT Image keeps the negative prompt it has always sent.
     gpt = create_job_request_message(
         "gpt-wire",
@@ -138,13 +142,14 @@ def test_seedream_takes_up_to_ten_references_and_no_negative_prompt() -> None:
     assert gpt["negativePrompt"] == "blurry"
 
 
-async def test_seedream_uploads_ten_references_in_source_order() -> None:
+@pytest.mark.parametrize("model_id", [SEEDREAM, STANDARD_PRO, STANDARD_55])
+async def test_seedream_uploads_ten_references_in_source_order(model_id: str) -> None:
     rest = AssetsRest(enabled=False)
     api = ProjectsApi(AssetsClient(rest))
     api.get_model_options = AsyncMock(return_value=IMAGE_OPTIONS)
     await api.create(
         type="image",
-        model_id=SEEDREAM,
+        model_id=model_id,
         positive_prompt="Combine these",
         number_of_media=1,
         context_images=[PNG] * 10,
@@ -191,6 +196,23 @@ async def test_seedream_image_jobs_surface_the_shared_consent_refusal() -> None:
     assert events[0]["error"] == {"code": 4103, "message": message, "consentRequired": consent}
 
 
+@pytest.mark.parametrize(
+    ("selector", "model_id"),
+    [
+        (STANDARD_55, STANDARD_55),
+        ("Seedream 5.5 Standard", STANDARD_55),
+        ("Seedream 5.5 Filtered", STANDARD_55),
+        (STANDARD_PRO, STANDARD_PRO),
+        ("Seedream 5 Pro", STANDARD_PRO),
+        ("Seedream 5.0 Pro", STANDARD_PRO),
+        ("Seedream 5.0 Pro Standard", STANDARD_PRO),
+    ],
+)
+def test_standard_selectors_route_generate_and_edit(selector: str, model_id: str) -> None:
+    for tool in ("generate_image", "edit_image"):
+        assert ChatToolsApi._resolve_model(tool, {"model": selector}) == model_id
+
+
 def test_seedream_selectors_route_generate_and_edit() -> None:
     for tool_name in ("generate_image", "edit_image"):
         for selector in (
@@ -207,7 +229,17 @@ def test_seedream_selectors_route_generate_and_edit() -> None:
 
 
 @pytest.mark.asyncio
-async def test_chat_tools_choose_seedream_only_by_name_without_sampling_args() -> None:
+@pytest.mark.parametrize(
+    ("model_id", "selector"),
+    [
+        (SEEDREAM, "Seedream 5.0 Pro Uncensored"),
+        (STANDARD_PRO, "Seedream 5.0 Pro Standard"),
+        (STANDARD_55, "Seedream 5.5 Standard"),
+    ],
+)
+async def test_chat_tools_choose_seedream_only_by_name_without_sampling_args(
+    model_id: str, selector: str
+) -> None:
     class ImageProjects(FakeProjects):
         def __init__(self, models: list[dict[str, Any]]) -> None:
             super().__init__()
@@ -220,7 +252,7 @@ async def test_chat_tools_choose_seedream_only_by_name_without_sampling_args() -
     # never land a call that names no model on the agreement-gated one.
     projects = ImageProjects(
         [
-            {"id": SEEDREAM, "media": "image", "workerCount": 50},
+            {"id": model_id, "media": "image", "workerCount": 50},
             {"id": "gpt-image-2", "media": "image", "workerCount": 9},
             {"id": "z_image_turbo_bf16", "media": "image", "workerCount": 3},
         ]
@@ -231,7 +263,7 @@ async def test_chat_tools_choose_seedream_only_by_name_without_sampling_args() -
         assert result["success"] is True
         assert projects.created[-1]["modelId"] == "gpt-image-2"
 
-    only_seedream = ImageProjects([{"id": SEEDREAM, "media": "image", "workerCount": 9}])
+    only_seedream = ImageProjects([{"id": model_id, "media": "image", "workerCount": 9}])
     refused = await ChatToolsApi(only_seedream).execute(  # type: ignore[arg-type]
         tool_call("generate_image", '{"prompt":"A portrait"}')
     )
@@ -241,7 +273,7 @@ async def test_chat_tools_choose_seedream_only_by_name_without_sampling_args() -
     # Named, it is chosen, and takes no negative prompt or seed.
     named = {
         "prompt": "A portrait",
-        "model": "Seedream 5.0 Pro Uncensored",
+        "model": selector,
         "negative_prompt": "blurry",
         "seed": 7,
         "width": 2048,
@@ -249,7 +281,7 @@ async def test_chat_tools_choose_seedream_only_by_name_without_sampling_args() -
     }
     await api.execute(tool_call("generate_image", json.dumps(named)))
     created = projects.created[-1]
-    assert created["modelId"] == SEEDREAM
+    assert created["modelId"] == model_id
     assert (created["width"], created["height"]) == (2048, 2048)
     assert "negativePrompt" not in created
     assert "seed" not in created
@@ -270,14 +302,14 @@ def test_seedream_55_is_a_seedream_model_and_5_0_pro_keeps_its_selectors() -> No
     assert sogni_client.SEEDREAM_5_5_UNCENSORED_MODEL_ID == SEEDREAM_55
     assert is_seedream_model(SEEDREAM_55)
     assert is_seedream_model(SEEDREAM)
-    for other in ("seedream-5-5", "seedream-5-5-uncensored-v2"):
-        assert not is_seedream_model(other), other
-    # 4,624,220 pixels at 16:1 allow edges up to 8595 px (8595x538).
-    assert _custom_image_size_bounds(SEEDREAM_55) == (240, 8595)
+    assert not is_seedream_model("seedream-5-5-uncensored-v2")
+    # 8,294,400 pixels at 16:1 allow an edge up to 11,520 px.
+    assert _custom_image_size_bounds(SEEDREAM_55) == (240, 11520)
     assert _custom_image_size_bounds(SEEDREAM) == (240, 8192)
     for tool_name in ("generate_image", "edit_image"):
         for selector in (
             SEEDREAM_55,
+            "Seedream 5.5",
             "Seedream 5.5 Uncensored",
             "Seedream 5.5 Spicy",
             "seedream-5-5-spicy",
@@ -320,7 +352,7 @@ def test_seedream_55_takes_the_vendor_size_ten_references_and_no_negative_prompt
     assert "negativePrompt" not in keyframe
     with pytest.raises(ApiError, match="up to 10 non-empty reference images in source order"):
         request(contextImages=[PNG] * 11)
-    with pytest.raises(ApiError, match="921,600 to 4,624,220 pixels"):
+    with pytest.raises(ApiError, match="921,600 to 8,294,400 pixels"):
         request(width=1024, height=768)
     # No new option was set, so none is written.
     assert [key for key in keyframe if key.startswith("seedream")] == []
@@ -338,6 +370,8 @@ async def test_chat_tools_never_choose_seedream_55_unless_named() -> None:
 
     projects = ImageProjects(
         [
+            {"id": STANDARD_55, "media": "image", "workerCount": 50},
+            {"id": STANDARD_PRO, "media": "image", "workerCount": 50},
             {"id": SEEDREAM_55, "media": "image", "workerCount": 50},
             {"id": SEEDREAM, "media": "image", "workerCount": 50},
             {"id": "gpt-image-2", "media": "image", "workerCount": 9},
@@ -411,32 +445,40 @@ def seedream_keys(keyframe: dict[str, Any]) -> list[str]:
         *[(832, 1248), (1568, 672), (1536, 1536), (1792, 1344), (1344, 1792), (2048, 1152)],
         *[(1152, 2048), (1872, 1248), (1248, 1872), (2352, 1008), (2048, 2048), (2368, 1776)],
         *[(1776, 2368), (2816, 1584), (1584, 2816), (2496, 1664), (1664, 2496), (3136, 1344)],
-        # The boundaries: exactly 4,624,220 pixels, and the extreme edges.
+        # The original 2K boundary and extreme edges.
         *[(2830, 1634), (1634, 2830), (3840, 240), (8595, 538), (538, 8595)],
+        *[(2880, 2880), (3840, 2160), (2160, 3840), (3264, 2448), (2448, 3264)],
+        *[(3504, 2336), (2336, 3504), (4368, 1872), (11520, 720), (720, 11520)],
     ],
 )
-def test_seedream_55_native_and_boundary_sizes_pass(width: int, height: int) -> None:
-    keyframe = seedream_55_request(sizePreset="custom", width=width, height=height)
+@pytest.mark.parametrize("model_id", [SEEDREAM_55, STANDARD_55])
+def test_seedream_55_native_and_boundary_sizes_pass(model_id: str, width: int, height: int) -> None:
+    keyframe = seedream_request(modelId=model_id, sizePreset="custom", width=width, height=height)
     assert (keyframe["width"], keyframe["height"]) == (width, height)
 
 
-def test_seedream_55_refuses_sizes_beyond_4_624_220_pixels_and_5_0_pro_keeps_its_limit() -> None:
+@pytest.mark.parametrize(
+    ("model_55", "model_pro"), [(SEEDREAM_55, SEEDREAM), (STANDARD_55, STANDARD_PRO)]
+)
+def test_seedream_55_and_pro_size_limits(model_55: str, model_pro: str) -> None:
     with pytest.raises(ValueError, match="Width"):
-        seedream_55_request(width=8596, height=538)
-    for width, height in ((1024, 768), (2830, 1635), (2151, 2150), (4096, 240)):
+        seedream_request(modelId=model_55, width=11521, height=720)
+    with pytest.raises((ValueError, ApiError)):
+        seedream_request(modelId=model_55, width=13801, height=601)  # 8,294,401 pixels
+    for width, height in ((1024, 768), (2881, 2880), (3841, 2160), (4096, 240)):
         with pytest.raises(
             ApiError,
             match=(
-                "seedream-5-5-uncensored renders 921,600 to 4,624,220 pixels at an aspect "
+                f"{model_55} renders 921,600 to 8,294,400 pixels at an aspect "
                 "ratio from 1:16 to 16:1"
             ),
         ):
-            seedream_55_request(width=width, height=height)
+            seedream_request(modelId=model_55, width=width, height=height)
     for width, height in ((2830, 1634), (2816, 1584)):
         with pytest.raises(ApiError, match="921,600 to 4,194,304 pixels"):
-            seedream_request(width=width, height=height)
+            seedream_request(modelId=model_pro, width=width, height=height)
     with pytest.raises(ValueError, match="Width"):
-        seedream_request(width=8595, height=538)
+        seedream_request(modelId=model_pro, width=8595, height=538)
 
 
 @pytest.mark.parametrize("background", ["opaque", "transparent", "auto"])
@@ -487,7 +529,7 @@ def test_seedream_55_background_rules() -> None:
     )
 
 
-@pytest.mark.parametrize("model_id", [SEEDREAM, SEEDREAM_55])
+@pytest.mark.parametrize("model_id", [SEEDREAM, SEEDREAM_55, STANDARD_PRO, STANDARD_55])
 @pytest.mark.parametrize("layer_size", ["1K", "1.5K", "2K"])
 def test_layer_decomposition_runs_on_both_seedream_models(model_id: str, layer_size: str) -> None:
     keyframe = seedream_request(
@@ -501,7 +543,7 @@ def test_layer_decomposition_runs_on_both_seedream_models(model_id: str, layer_s
     assert keyframe["seedreamLayerSize"] == layer_size
 
 
-@pytest.mark.parametrize("model_id", [SEEDREAM, SEEDREAM_55])
+@pytest.mark.parametrize("model_id", [SEEDREAM, SEEDREAM_55, STANDARD_PRO, STANDARD_55])
 def test_layer_decomposition_rules_shared_by_both_models(model_id: str) -> None:
     assert seedream_keys(
         seedream_request(modelId=model_id, contextImages=[PNG], seedreamLayerDecomposition=True)
@@ -533,10 +575,12 @@ def test_layer_decomposition_rules_shared_by_both_models(model_id: str) -> None:
 
 @pytest.mark.parametrize("max_images", [2, 8, 17, 100])
 @pytest.mark.parametrize("text_recognition", [True, False])
+@pytest.mark.parametrize("model_id", [SEEDREAM_55, STANDARD_55])
 def test_seedream_55_layer_options_are_written_with_their_wire_names(
-    max_images: int, text_recognition: bool
+    model_id: str, max_images: int, text_recognition: bool
 ) -> None:
-    keyframe = seedream_55_request(
+    keyframe = seedream_request(
+        modelId=model_id,
         contextImages=[PNG],
         seedreamLayerDecomposition=True,
         seedreamLayerSize="1.5K",
@@ -591,14 +635,17 @@ def test_seedream_55_layer_option_rules() -> None:
     ],
 )
 @pytest.mark.parametrize("with_layers", [False, True])
+@pytest.mark.parametrize(
+    ("model_pro", "model_55"), [(SEEDREAM, SEEDREAM_55), (STANDARD_PRO, STANDARD_55)]
+)
 def test_seedream_5_0_pro_refuses_the_5_5_options(
-    option: str, value: Any, with_layers: bool
+    model_pro: str, model_55: str, option: str, value: Any, with_layers: bool
 ) -> None:
     extra: dict[str, Any] = (
         {"contextImages": [PNG], "seedreamLayerDecomposition": True} if with_layers else {}
     )
-    with pytest.raises(ApiError, match=f"{option} requires seedream-5-5-uncensored"):
-        seedream_request(**extra, **{option: value})
+    with pytest.raises(ApiError, match=f"{option} requires {model_55}"):
+        seedream_request(modelId=model_pro, **extra, **{option: value})
 
 
 @pytest.mark.parametrize("model_id", ["gpt-image-2.5-sunburst", "z_image_turbo_bf16"])
@@ -845,13 +892,14 @@ async def test_recovered_projects_replay_seedream_layers() -> None:
 
 
 @pytest.mark.asyncio
-async def test_create_sends_python_named_seedream_options_with_wire_names() -> None:
+@pytest.mark.parametrize("model_id", [SEEDREAM_55, STANDARD_55])
+async def test_create_sends_python_named_seedream_options_with_wire_names(model_id: str) -> None:
     client = FakeClient()
     api = ProjectsApi(client)
     api.get_model_options = AsyncMock(return_value=IMAGE_OPTIONS)
     await api.create(
         type="image",
-        model_id=SEEDREAM_55,
+        model_id=model_id,
         positive_prompt="A glossy cherry sticker",
         number_of_media=1,
         size_preset="custom",
@@ -861,15 +909,17 @@ async def test_create_sends_python_named_seedream_options_with_wire_names() -> N
     )
     request_type, request = client.socket.sent[-1]
     assert request_type == "jobRequest"
+    assert request["keyFrames"][0]["modelID"] == model_id
     assert request["keyFrames"][0]["seedreamBackground"] == "transparent"
     assert seedream_keys(request["keyFrames"][0]) == ["seedreamBackground"]
 
 
 @pytest.mark.asyncio
-async def test_layer_quotes_send_the_ceiling_and_not_the_free_options() -> None:
+@pytest.mark.parametrize("model_id", [SEEDREAM_55, STANDARD_55])
+async def test_layer_quotes_send_the_ceiling_and_not_the_free_options(model_id: str) -> None:
     get, api = _estimate_api()
     base = {
-        "model": SEEDREAM_55,
+        "model": model_id,
         "image_count": 1,
         "step_count": 1,
         "preview_count": 0,
@@ -878,7 +928,7 @@ async def test_layer_quotes_send_the_ceiling_and_not_the_free_options() -> None:
     }
     await api.estimate_cost(**base, seedream_background="transparent")
     assert get.await_args.args == (
-        "/api/v2/job/estimate/spark/fast/seedream-5-5-uncensored/1/1/0/0/0/1536/1536",
+        f"/api/v2/job/estimate/spark/fast/{model_id}/1/1/0/0/0/1536/1536",
         {},
     )
     await api.estimate_cost(**base, context_images=1, seedream_layer_decomposition=True)
@@ -893,9 +943,7 @@ async def test_layer_quotes_send_the_ceiling_and_not_the_free_options() -> None:
         billing_mode="subscription",
     )
     path, query = get.await_args.args
-    assert (
-        path == "/api/v3/job/estimate/spark/fast/seedream-5-5-uncensored/1/1/0/0/0/1536/1536/0/_/1"
-    )
+    assert path == f"/api/v3/job/estimate/spark/fast/{model_id}/1/1/0/0/0/1536/1536/0/_/1"
     assert json.dumps(query) == json.dumps(
         {
             "seedreamLayerDecomposition": "true",
@@ -903,4 +951,24 @@ async def test_layer_quotes_send_the_ceiling_and_not_the_free_options() -> None:
             "seedreamLayerMaxImages": "100",
             "billingMode": "subscription",
         }
+    )
+
+
+@pytest.mark.parametrize("model_id", [STANDARD_PRO, SEEDREAM])
+async def test_pro_layer_quotes_use_the_selected_model(model_id: str) -> None:
+    get, api = _estimate_api()
+    await api.estimate_cost(
+        model=model_id,
+        image_count=1,
+        step_count=1,
+        preview_count=0,
+        width=2048,
+        height=2048,
+        context_images=1,
+        seedream_layer_decomposition=True,
+        seedream_layer_size="2K",
+    )
+    get.assert_awaited_once_with(
+        f"/api/v3/job/estimate/spark/fast/{model_id}/1/1/0/0/0/2048/2048/0/_/1",
+        {"seedreamLayerDecomposition": "true", "seedreamLayerSize": "2K"},
     )
