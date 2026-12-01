@@ -195,21 +195,53 @@ class ApiError(SogniError):
         super().__init__(str(payload.get("message") or f"HTTP {status}"))
 
 
-class TwoFactorRequiredError(SogniError):
-    """Sign-in needs an authenticator or backup code before a session can begin.
+_MASKED_EMAIL = re.compile(r"[^\s<>]{1,254}")
 
-    Raised by ``account.login()`` for an account with two-factor authentication.
-    Pass it to ``account.verify_two_factor_login()`` with the person's code. Keep
-    it in memory only and discard it when the person cancels.
+
+class TwoFactorRequiredError(SogniError):
+    """Sign-in needs a second step before a session can begin.
+
+    Raised by ``account.login()``: an authenticator, backup code or passkey on an
+    account with two-factor authentication, or, when ``two_factor_method`` is
+    ``"email"``, the 6-digit code the API emailed to the account
+    (``email_code_sent_to`` is the masked address; ``email_code_sent`` is False
+    when no new email went out and the latest code still works). Pass it to
+    ``account.verify_two_factor_login()`` with the person's code. Keep it in
+    memory only and discard it when the person cancels.
     """
 
-    def __init__(self, temp_token: str, wallet_address: str, username: str | None) -> None:
+    def __init__(
+        self,
+        temp_token: str,
+        wallet_address: str,
+        username: str | None,
+        two_factor_method: object = None,
+        email_code_sent_to: object = None,
+        email_code_sent: object = None,
+    ) -> None:
         self.temp_token = temp_token
         self.tempToken = temp_token
         self.wallet_address = wallet_address
         self.walletAddress = wallet_address
         self.username = username
-        super().__init__("Enter your authenticator code or a backup code to finish signing in.")
+        email = two_factor_method == "email"
+        sent_to = (
+            email_code_sent_to
+            if email
+            and isinstance(email_code_sent_to, str)
+            and _MASKED_EMAIL.fullmatch(email_code_sent_to)
+            else None
+        )
+        self.two_factor_method = self.twoFactorMethod = "email" if email else None
+        self.email_code_sent_to = self.emailCodeSentTo = sent_to
+        self.email_code_sent = self.emailCodeSent = (
+            email_code_sent if email and isinstance(email_code_sent, bool) else None
+        )
+        super().__init__(
+            f"Enter the 6-digit code we emailed {f'to {sent_to} ' if sent_to else 'you '}to finish signing in."
+            if email
+            else "Enter your authenticator code or a backup code to finish signing in."
+        )
 
 
 class MediaEncryptionError(SogniError):

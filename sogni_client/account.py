@@ -801,7 +801,14 @@ class AccountApi(EventEmitter):
             temp_token = data.get("tempToken")
             if not temp_token:
                 raise ValueError("Unable to start verification. Please sign in again.")
-            raise TwoFactorRequiredError(temp_token, wallet.address, data.get("username"))
+            raise TwoFactorRequiredError(
+                temp_token,
+                wallet.address,
+                data.get("username"),
+                data.get("twoFactorMethod"),
+                data.get("emailCodeSentTo"),
+                data.get("emailCodeSent"),
+            )
         await self._authenticate_from_response(data)
         return data
 
