@@ -137,6 +137,63 @@ async def test_two_factor_sign_in(auth_type: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_an_emailed_code_says_where_it_went() -> None:
+    step = {
+        "requires2FA": True,
+        "tempToken": "pending",
+        "username": "artist",
+        "token": "",
+        "refreshToken": "",
+    }
+    cases = [
+        (
+            {"twoFactorMethod": "email", "emailCodeSentTo": "a***@e***.com", "emailCodeSent": True},
+            ("email", "a***@e***.com", True),
+            "Enter the 6-digit code we emailed to a***@e***.com to finish signing in.",
+        ),
+        (
+            {"twoFactorMethod": "email", "emailCodeSent": False},
+            ("email", None, False),
+            "Enter the 6-digit code we emailed you to finish signing in.",
+        ),
+        (
+            {"twoFactorMethod": "email", "emailCodeSentTo": "<img src=x>"},
+            ("email", None, None),
+            "Enter the 6-digit code we emailed you to finish signing in.",
+        ),
+        (
+            {"twoFactorMethod": "sms", "emailCodeSentTo": 42},
+            (None, None, None),
+            "Enter your authenticator code or a backup code to finish signing in.",
+        ),
+        (
+            {},
+            (None, None, None),
+            "Enter your authenticator code or a backup code to finish signing in.",
+        ),
+    ]
+    for extra, (method, sent_to, sent), message in cases:
+        account, client, server = make_account("token")
+        server.login = {**step, **extra}
+        with pytest.raises(TwoFactorRequiredError) as raised:
+            await account.login("artist", "password")
+        challenge = raised.value
+        assert (
+            challenge.two_factor_method,
+            challenge.email_code_sent_to,
+            challenge.email_code_sent,
+        ) == (method, sent_to, sent)
+        assert (challenge.twoFactorMethod, challenge.emailCodeSentTo, challenge.emailCodeSent) == (
+            method,
+            sent_to,
+            sent,
+        )
+        assert challenge.temp_token == "pending"
+        assert str(challenge) == message
+        await client.aclose()
+
+
+@pytest.mark.asyncio
 async def test_a_challenge_without_a_token_asks_to_sign_in_again() -> None:
     account, client, server = make_account("token")
     server.login = {"requires2FA": True, "username": "artist", "token": "", "refreshToken": ""}
