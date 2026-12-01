@@ -36,7 +36,7 @@ from .recovery import (
     is_recovered_job_finished,
     project_params_from_recovered_project,
 )
-from .transport import ApiClient
+from .transport import ApiClient, WebSocketClient
 from .utils import (
     BIREFNET_BACKGROUND_REMOVAL_MODEL_ID,
     MINIMAX_H3_BASE_FRAMES,
@@ -335,6 +335,10 @@ _RECENTLY_CREATED_GRACE_SECONDS = 5.0
 _SERVER_RESTARTING_ERROR_CODE = 1001
 # How long a rejected-while-restarting project waits for a connection to resubmit on.
 _RESUBMIT_RECONNECT_TIMEOUT_SECONDS = 60.0
+# An opted-in request can still be in admission while every project lookup is
+# empty. Its first confirmed absence waits this long before its connection is
+# retired and the request retried.
+_ADMISSION_CONFIRMATION_SECONDS = 180.0
 # Slack added to a recheck so the project is safely past its grace when judged.
 _RECHECK_PADDING_SECONDS = 0.25
 # Retries for the REST lookup of a project the socket no longer lists.
@@ -4091,9 +4095,10 @@ class Project(DataEntity):
     async def _check_for_timeout(self) -> None:
         if self.finished:
             return
-        if self._api._should_defer_project_timeouts():
-            # The socket is down. Silence is expected, not staleness: the server
-            # keeps rendering and hands the project back on reconnect.
+        if self._api._should_defer_project_timeouts(self.id):
+            # Recovery owns the next check while the socket is down (the server
+            # keeps rendering and hands the project back on reconnect) or while
+            # the project's admission is being confirmed.
             self._keep_alive()
             return
         idle_seconds = (_now() - self._last_updated).total_seconds()
@@ -4316,6 +4321,8 @@ class ProjectsApi(EventEmitter):
         self._recovered_completed_ids: set[str] = set()
         self._background_tasks: set[asyncio.Task[Any]] = set()
         self._recheck_timer: asyncio.TimerHandle | None = None
+        # When the pending recheck fires (loop time).
+        self._recheck_at = 0.0
         # Requests sent but not yet acknowledged by any server frame. Kept so a
         # request the socket refused while restarting can be sent again unchanged.
         self._unadmitted_requests: dict[str, dict[str, Any]] = {}
@@ -4338,6 +4345,13 @@ class ProjectsApi(EventEmitter):
         # whose send completed. A request written on a connection that has since
         # dropped and that the server never saw died with that connection.
         self._sent_on_generation: dict[str, int] = {}
+        # The connection each opted-in (``retainFailureMessage``) request was
+        # last written on, as numbered by the SDK's WebSocketClient.
+        self._submission_connections: dict[str, int] = {}
+        # Opted-in requests whose absence is being confirmed: when the admission
+        # window ends (loop time) and, once their connection is being retired,
+        # which connection and until when.
+        self._admission_checks: dict[str, dict[str, Any]] = {}
         # Renders the server announced it moved to another worker (`jobRetry`),
         # still waiting for that worker's first frame. Only consulted when a
         # frame arrives with no `jobIndex` to match on; see
@@ -4355,6 +4369,7 @@ class ProjectsApi(EventEmitter):
         self._recovery_tuning = {
             "authenticated_grace_seconds": _AUTHENTICATED_GRACE_SECONDS,
             "recently_created_grace_seconds": _RECENTLY_CREATED_GRACE_SECONDS,
+            "admission_confirmation_seconds": _ADMISSION_CONFIRMATION_SECONDS,
             "missing_project_attempts": _MISSING_PROJECT_ATTEMPTS,
             "missing_project_retry_seconds": _MISSING_PROJECT_RETRY_SECONDS,
         }
@@ -4417,6 +4432,8 @@ class ProjectsApi(EventEmitter):
         self._submitted_at.clear()
         self._resubmitted_at.clear()
         self._sent_on_generation.clear()
+        self._submission_connections.clear()
+        self._admission_checks.clear()
         self._recovered_completed_ids.clear()
         for task in tuple(self._cancellation_requests.values()):
             task.cancel()
@@ -4630,7 +4647,12 @@ class ProjectsApi(EventEmitter):
     waitForModels = wait_for_models
 
     async def create(self, params: dict[str, Any] | None = None, **kwargs: Any) -> Project:
-        """Set retain_failure_message=True to retain a subscription refusal in project status."""
+        """Set retain_failure_message=True to retain a subscription refusal in project status.
+
+        Such a project is also submitted only on a socket the server has
+        authenticated. If the server repeatedly confirms it never received the
+        project, the SDK may reconnect and send the same request once more.
+        """
         assert_session = self._capture_session()
         data = _nested_params(normalize_params(params, **kwargs))
         for required in ("type", "modelId", "positivePrompt", "numberOfMedia"):
@@ -4695,7 +4717,7 @@ class ProjectsApi(EventEmitter):
             self._unadmitted_requests[project.id] = request
             if request.get("retainFailureMessage") is True:
                 self._submitting_refusals[project.id] = None
-            await self.client.socket.send("jobRequest", request)
+            await self._send_job_request(project.id, request)
             assert_session()
             tracked = self._project(project.id)
             if tracked is None:
@@ -4708,17 +4730,60 @@ class ProjectsApi(EventEmitter):
                 self._unadmitted_requests.pop(project.id, None)
                 project._dispose()
             refusal = self._submitting_refusals.get(project.id)
-            if refusal is not None:
+            if refusal is not None and refusal.get("code") == _SERVER_RESTARTING_ERROR_CODE:
+                # The server refused it while restarting, so it was never
+                # admitted. Mark it as written on an earlier connection: the next
+                # recheck that finds no server record sends it once more, as for a
+                # frame lost with a dropped socket.
+                if project.id in self._unadmitted_requests:
+                    self._sent_on_generation[project.id] = -1
+                    if not self._transport_disconnected:
+                        self._schedule_recheck(
+                            float(self._recovery_tuning["recently_created_grace_seconds"])
+                        )
+            elif refusal is not None:
                 tracked._update({"status": "failed", "error": refusal})
             return tracked
         except BaseException:
             self._unadmitted_requests.pop(project.id, None)
             self._sent_on_generation.pop(project.id, None)
+            self._submission_connections.pop(project.id, None)
             project._dispose()
             raise
         finally:
             self._submitting_refusals.pop(project.id, None)
             self._project_encryption.pop(project.id, None)
+
+    def _admission_transport(self) -> WebSocketClient | None:
+        """The socket, when it is the SDK's own and can tie requests to connections."""
+
+        socket = self.client.socket
+        return socket if isinstance(socket, WebSocketClient) else None
+
+    async def _send_job_request(
+        self, project_id: str, request: dict[str, Any], *, recovery: bool = False
+    ) -> None:
+        """Write a jobRequest; ``recovery`` marks a retry of one sent before.
+
+        Remembers the connection an opted-in request went out on, so recovery
+        can tell its writer from a replacement connection.
+        """
+
+        transport = self._admission_transport()
+        if transport is None:
+            await self.client.socket.send("jobRequest", request)
+            return
+        with transport._job_write_receipt(request, recovery=recovery) as receipt:
+            await self.client.socket.send("jobRequest", request)
+        connection = receipt["connection"]
+        # Only while recovery may still need it: a request acknowledged or
+        # finished during the write is never resent.
+        if (
+            connection is not None
+            and request.get("retainFailureMessage") is True
+            and project_id in self._unadmitted_requests
+        ):
+            self._submission_connections[project_id] = connection
 
     def _wants_project_encryption(self, data: dict[str, Any]) -> bool:
         """Whether this project asks for encryption, explicitly or through the client."""
@@ -5275,11 +5340,14 @@ class ProjectsApi(EventEmitter):
         projects = response.get("projects") if isinstance(response, dict) else None
         if not isinstance(projects, list):
             return None
-        return [
-            item["id"]
-            for item in projects
-            if isinstance(item, dict) and isinstance(item.get("id"), str)
-        ]
+        ids: list[str] = []
+        for item in projects:
+            # A list with an unreadable entry cannot vouch that a project is absent.
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"]:
+                return None
+            self._unadmitted_requests.pop(item["id"], None)
+            ids.append(item["id"])
+        return ids
 
     async def sync(self, reason: str = "manual") -> dict[str, Any]:
         """Reconcile this client's projects with the server.
@@ -5380,8 +5448,15 @@ class ProjectsApi(EventEmitter):
             if delay_seconds is not None
             else float(self._recovery_tuning["missing_project_retry_seconds"])
         )
+        lookup_started_at = time.time()
+        lookup_start_tick = asyncio.get_running_loop().time()
         result: dict[str, dict[str, Any]] = {}
         pending = list(dict.fromkeys(project_ids))
+        unadmitted = {
+            project_id for project_id in pending if project_id in self._unadmitted_requests
+        }
+        transport = self._admission_transport() if unadmitted else None
+        connection_at_lookup = transport._admission_connection if transport is not None else None
         for attempt in range(max_attempts):
             if not pending:
                 break
@@ -5393,6 +5468,7 @@ class ProjectsApi(EventEmitter):
                 try:
                     project = await self.get(project_id)
                     assert_session()
+                    self._unadmitted_requests.pop(project_id, None)
                     result[project_id] = {"state": "finished", "project": project}
                 except Exception as error:
                     assert_session()
@@ -5421,6 +5497,7 @@ class ProjectsApi(EventEmitter):
             checks = dict(zip(unlisted, answers, strict=True))
             for project_id in pending:
                 if live and project_id in live:
+                    self._unadmitted_requests.pop(project_id, None)
                     result[project_id] = {"state": "active"}
                     continue
                 check = checks.get(project_id)
@@ -5436,7 +5513,14 @@ class ProjectsApi(EventEmitter):
                 # Nothing on the server knows it. A request that died with a
                 # dropped connection is sent again; one just (re)sent is still
                 # being admitted.
-                resent = await self._resend_undelivered(project_id)
+                if project_id in unadmitted and project_id not in self._unadmitted_requests:
+                    # A live frame or another lookup acknowledged the request
+                    # during these reads.
+                    result[project_id] = {"state": "active"}
+                    continue
+                resent = await self._resend_undelivered(
+                    project_id, connection_at_lookup, lookup_started_at, lookup_start_tick
+                )
                 result[project_id] = (
                     {"state": "active"}
                     if resent or self._recently_resubmitted(project_id)
@@ -5444,48 +5528,106 @@ class ProjectsApi(EventEmitter):
                 )
         return result
 
-    async def _resend_undelivered(self, project_id: str) -> bool:
-        """Send a request again, once, when it was written on a connection that
-        then dropped and no server frame, snapshot or lookup has ever mentioned it.
+    async def _resend_undelivered(
+        self,
+        project_id: str,
+        connection_at_lookup: int | None = None,
+        lookup_started_at: float | None = None,
+        lookup_start_tick: float | None = None,
+    ) -> bool:
+        """Send a request again, once, when the server has confirmed it never
+        received it and no server frame, snapshot or lookup has mentioned it.
 
-        A frame written into a dead socket can never arrive later, so this cannot
-        run the generation twice.
+        A request written on a connection that then dropped qualifies at once: a
+        frame written into a dead socket can never arrive later. A slow admission
+        can stay invisible to lookups, so an opted-in request confirms its
+        absence again after the admission window, retires the connection that
+        wrote it, and is resent only after a lookup on the replacement still
+        finds nothing. Returns whether the project should count as active.
         """
 
-        assert_session = self._capture_session()
+        loop = asyncio.get_running_loop()
+        if lookup_started_at is None:
+            lookup_started_at = time.time()
+        if lookup_start_tick is None:
+            lookup_start_tick = loop.time()
+        if project_id in self._awaiting_resubmit:
+            return True
         request = self._unadmitted_requests.get(project_id)
         sent_on = self._sent_on_generation.get(project_id)
         project = self._project(project_id)
-        if (
-            request is None
-            or sent_on is None
-            or sent_on >= self._transport_generation
-            or self._transport_disconnected
-            or project_id in self._resubmitted_at
-            or project_id in self._awaiting_resubmit
-            or (project is not None and project.finished)
-        ):
+        if request is None or (project is not None and project.finished):
             return False
-        # Claimed before the await so a concurrent lookup cannot send it twice.
-        self._resubmitted_at[project_id] = time.time()
-        self._sent_on_generation.pop(project_id, None)
-        _LOGGER.info(
-            "Project %s was sent on a connection that dropped before the server "
-            "received it; resubmitting",
-            project_id,
-        )
+        opted_in = request.get("retainFailureMessage") is True
+        if project_id in self._resubmitted_at:
+            return opted_in and self._transport_disconnected
+        assert_session = self._capture_session()
+        grace = float(self._recovery_tuning["recently_created_grace_seconds"])
         try:
-            await self.client.socket.send("jobRequest", request)
+            written_on = self._submission_connections.get(project_id)
+            transport = self._admission_transport()
+            current = transport._admission_connection if transport is not None else None
+            if written_on is not None and (
+                self._transport_disconnected or current != connection_at_lookup
+            ):
+                # The connection changed during the lookup: judge it on the next.
+                return True
+            check = self._admission_checks.get(project_id)
+            renewal = check.get("renewal") if check is not None else None
+            if renewal is not None and (current is None or current == renewal["connection"]):
+                # The writer is still closing. Give it time, then stop.
+                return loop.time() < renewal["until"]
+            has_writer = written_on is not None and current is not None
+            if not has_writer and (
+                sent_on is None
+                or sent_on >= self._transport_generation
+                or self._transport_disconnected
+            ):
+                return False
+            if opted_in and transport is not None:
+                if project is None or self._last_submitted_at(project) > lookup_started_at - grace:
+                    return True
+                if check is None or lookup_start_tick < check["confirm_at"]:
+                    confirm_at = (
+                        check["confirm_at"]
+                        if check is not None
+                        else loop.time()
+                        + float(self._recovery_tuning["admission_confirmation_seconds"])
+                    )
+                    self._admission_checks[project_id] = {"confirm_at": confirm_at}
+                    self._schedule_recheck(confirm_at - loop.time())
+                    return True
+                if current is not None and written_on == current:
+                    # Still absent after the admission window, and its writer is
+                    # still open. Retire that connection; a lookup on the
+                    # replacement decides whether to send it again.
+                    check["renewal"] = {
+                        "connection": current,
+                        "until": loop.time() + _RESUBMIT_RECONNECT_TIMEOUT_SECONDS,
+                    }
+                    transport._renew_admission_connection(current)
+                    return True
+            # Claimed before the await so a concurrent lookup cannot send it twice.
+            self._awaiting_resubmit.add(project_id)
+            self._resubmitted_at[project_id] = time.time()
+            self._sent_on_generation.pop(project_id, None)
+            _LOGGER.info(
+                "Resubmitting project %s after the server confirmed its absence", project_id
+            )
+            await self._send_job_request(project_id, request, recovery=True)
             assert_session()
+            if project is not None and project.finished:
+                return False
+            self._resubmitted_at[project_id] = time.time()
+            if project is not None:
+                project._keep_alive()
+            self._schedule_recheck(grace)
+            return True
         except Exception:
             _LOGGER.warning("Resubmitting project %s failed", project_id, exc_info=True)
             return False
-        self._resubmitted_at[project_id] = time.time()
-        self._sent_on_generation[project_id] = self._transport_generation
-        if project is not None:
-            project._keep_alive()
-        self._schedule_recheck(float(self._recovery_tuning["recently_created_grace_seconds"]))
-        return True
+        finally:
+            self._awaiting_resubmit.discard(project_id)
 
     def _recently_resubmitted(self, project_id: str) -> bool:
         """Resubmitted within the recently-created grace: the server may not list it yet."""
@@ -5506,7 +5648,11 @@ class ProjectsApi(EventEmitter):
                 return None
             return {"state": "unknown", "error": error}
         if not isinstance(project, dict) or project.get("id") != project_id:
-            return None
+            return {
+                "state": "unknown",
+                "error": RuntimeError("The status lookup did not identify the project"),
+            }
+        self._unadmitted_requests.pop(project_id, None)
         if not project.get("finished") and project.get("status") in _IN_FLIGHT_LOOKUP_STATUSES:
             return {"state": "active"}
         if project.get("finished") is True and project.get("status") in {"failed", "canceled"}:
@@ -5518,7 +5664,10 @@ class ProjectsApi(EventEmitter):
                     "The project finished but its full record is not available yet"
                 ),
             }
-        return None
+        return {
+            "state": "unknown",
+            "error": RuntimeError("The project status could not be determined"),
+        }
 
     resolveMissing = resolve_missing
 
@@ -5596,6 +5745,7 @@ class ProjectsApi(EventEmitter):
             if not project_id or is_llm_recovered_project(recovered) or project_id in seen:
                 continue
             seen.add(project_id)
+            self._unadmitted_requests.pop(project_id, None)
             tracked = self._project(project_id)
             if tracked is not None:
                 if tracked.finished:
@@ -5624,26 +5774,31 @@ class ProjectsApi(EventEmitter):
         # registered yet.
         grace = float(self._recovery_tuning["recently_created_grace_seconds"])
         assert_session()
-        cutoff = requested_at - grace
-        unlisted = [
-            project for project in self._projects if not project.finished and project.id not in seen
-        ]
-        missing = [
-            project
-            for project in unlisted
-            if project.id not in self._awaiting_resubmit
-            and self._last_submitted_at(project) <= cutoff
-        ]
-        # Too new to judge now: look again once they are. Awaiting-resubmit
-        # projects schedule their own recheck once re-sent.
-        deferred = [
-            project
-            for project in unlisted
-            if project not in missing and project.id not in self._awaiting_resubmit
-        ]
-        if deferred:
-            judgeable_at = max(self._last_submitted_at(project) + grace for project in deferred)
-            self._schedule_recheck(judgeable_at - time.time())
+        loop = asyncio.get_running_loop()
+        missing: list[Project] = []
+        next_lookup_at = math.inf
+        for project in self._projects:
+            # Awaiting-resubmit projects schedule their own recheck once re-sent.
+            if project.finished or project.id in seen or project.id in self._awaiting_resubmit:
+                continue
+            check = (
+                self._admission_checks.get(project.id)
+                if project.id in self._unadmitted_requests
+                else None
+            )
+            remaining = check["confirm_at"] - loop.time() if check is not None else 0.0
+            lookup_at = self._last_submitted_at(project) + grace
+            if remaining > 0:
+                # The SDK owns the next confirmation. Consumers can skip their own lookup.
+                result["active"].append(project.id)
+                lookup_at = max(lookup_at, time.time() + remaining)
+            elif lookup_at <= requested_at:
+                missing.append(project)
+                continue
+            # Too new to judge now: look again once it is.
+            next_lookup_at = min(next_lookup_at, lookup_at)
+        if next_lookup_at != math.inf:
+            self._schedule_recheck(next_lookup_at - time.time())
         if missing:
             resolved = await self.resolve_missing([project.id for project in missing])
             assert_session()
@@ -6720,6 +6875,7 @@ class ProjectsApi(EventEmitter):
     def _handle_project_queue(self, data: Any) -> None:
         if not isinstance(data, dict) or not isinstance(data.get("jobID"), str):
             return
+        self._unadmitted_requests.pop(data["jobID"], None)
         project = self._project(data["jobID"])
         if project is not None and not project.finished:
             project._set_queue_state(data, pay_as_you_go=data.get("payAsYouGo"))
@@ -6885,6 +7041,7 @@ class ProjectsApi(EventEmitter):
 
         if not isinstance(data, dict) or not data.get("jobID"):
             return
+        self._unadmitted_requests.pop(data["jobID"], None)
         project = self._project(data["jobID"])
         if project is None or project.finished:
             return
@@ -6975,6 +7132,7 @@ class ProjectsApi(EventEmitter):
     def _handle_job_progress(self, data: Any) -> None:
         if not isinstance(data, dict):
             return
+        self._unadmitted_requests.pop(data.get("jobID", ""), None)
         event: dict[str, Any] = {
             "type": "progress",
             "projectId": data.get("jobID"),
@@ -7035,6 +7193,7 @@ class ProjectsApi(EventEmitter):
     def _handle_job_eta(self, data: Any) -> None:
         if not isinstance(data, dict):
             return
+        self._unadmitted_requests.pop(data.get("jobID", ""), None)
         self.emit(
             "job",
             {
@@ -7058,6 +7217,7 @@ class ProjectsApi(EventEmitter):
 
     def _handle_job_result(self, data: Any) -> None:
         if isinstance(data, dict):
+            self._unadmitted_requests.pop(data.get("jobID", ""), None)
             project = self._project(data.get("jobID", ""))
             if project is not None:
                 project._clear_job_waiting_reason(
@@ -7198,7 +7358,15 @@ class ProjectsApi(EventEmitter):
             and self._resubmit_after_reconnect(data.get("jobID", ""), data.get("error_message"))
         ):
             return
-        self._unadmitted_requests.pop(data.get("jobID", ""), None)
+        # A restart refusal that beats create()'s tracking still means "never
+        # admitted": keep the request so create() can hand it to recovery.
+        restart_while_submitting = (
+            not data.get("imgID")
+            and code == _SERVER_RESTARTING_ERROR_CODE
+            and data.get("jobID", "") in self._submitting_refusals
+        )
+        if not restart_while_submitting:
+            self._unadmitted_requests.pop(data.get("jobID", ""), None)
         if code is not None:
             error = {"code": code, "message": data.get("error_message")}
         else:
@@ -7239,7 +7407,7 @@ class ProjectsApi(EventEmitter):
         project_id = data.get("jobID", "")
         project = self._project(project_id)
         if not project:
-            if not data.get("imgID") and code == 4081 and project_id in self._submitting_refusals:
+            if not data.get("imgID") and project_id in self._submitting_refusals:
                 self._submitting_refusals[project_id] = error
             return
         if not data.get("imgID"):
@@ -7255,13 +7423,21 @@ class ProjectsApi(EventEmitter):
         ):
             project._update({"status": "failed", "error": error})
 
-    def _should_defer_project_timeouts(self) -> bool:
+    def _should_defer_project_timeouts(self, project_id: str | None = None) -> bool:
         """A transport gap is not a generation failure.
 
-        The server keeps rendering while the socket is down.
+        The server keeps rendering while the socket is down. A project whose
+        admission is being confirmed is checked by recovery, not the watchdog.
         """
 
-        return self._transport_disconnected
+        check = (
+            self._admission_checks.get(project_id)
+            if project_id is not None and project_id in self._unadmitted_requests
+            else None
+        )
+        return self._transport_disconnected or (
+            check is not None and asyncio.get_running_loop().time() < check["confirm_at"]
+        )
 
     def _track_task(self, coro: Any) -> asyncio.Task[Any]:
         task = asyncio.create_task(coro)
@@ -7291,6 +7467,8 @@ class ProjectsApi(EventEmitter):
         self._submitted_at.pop(project_id, None)
         self._resubmitted_at.pop(project_id, None)
         self._sent_on_generation.pop(project_id, None)
+        self._submission_connections.pop(project_id, None)
+        self._admission_checks.pop(project_id, None)
 
     def _resubmit_after_reconnect(self, project_id: str, message: Any) -> bool:
         """The socket refused this project because it was shutting down.
@@ -7303,7 +7481,12 @@ class ProjectsApi(EventEmitter):
         session_version = self._session_version
         request = self._unadmitted_requests.get(project_id)
         project = self._project(project_id)
-        if request is None or project is None or project.finished:
+        if (
+            request is None
+            or project is None
+            or project.finished
+            or project_id in self._resubmitted_at
+        ):
             return False
         # One resubmit per project: a second refusal surfaces as an error.
         del self._unadmitted_requests[project_id]
@@ -7330,15 +7513,16 @@ class ProjectsApi(EventEmitter):
             if session_version != self._session_version:
                 return
             try:
-                await self.client.socket.send("jobRequest", request)
+                await self._send_job_request(project_id, request, recovery=True)
             except Exception as error:
                 fail(error)
                 return
             if session_version != self._session_version:
                 return
             self._awaiting_resubmit.discard(project_id)
+            if project.finished:
+                return
             self._resubmitted_at[project_id] = time.time()
-            self._unadmitted_requests[project_id] = request
             project._keep_alive()
             self._schedule_recheck(float(self._recovery_tuning["recently_created_grace_seconds"]))
 
@@ -7370,8 +7554,14 @@ class ProjectsApi(EventEmitter):
         caught by the slow staleness watchdog, minutes later.
         """
 
+        loop = asyncio.get_running_loop()
+        delay = max(0.0, delay_seconds) + _RECHECK_PADDING_SECONDS
+        # An earlier recheck already covers this one: it schedules the next.
+        if self._recheck_timer is not None and self._recheck_at <= loop.time() + delay:
+            return
         if self._recheck_timer is not None:
             self._recheck_timer.cancel()
+        self._recheck_at = loop.time() + delay
 
         def elapsed() -> None:
             self._recheck_timer = None
@@ -7384,9 +7574,7 @@ class ProjectsApi(EventEmitter):
 
             self._track_task(run())
 
-        self._recheck_timer = asyncio.get_running_loop().call_later(
-            max(0.0, delay_seconds) + _RECHECK_PADDING_SECONDS, elapsed
-        )
+        self._recheck_timer = loop.call_later(delay, elapsed)
 
     def _last_submitted_at(self, project: Project) -> float:
         return max(

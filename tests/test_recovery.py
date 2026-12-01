@@ -380,9 +380,11 @@ async def test_missing_project_accepts_confirmed_terminal_status(status: str) ->
     ("snapshot", "expected"),
     [
         ({"id": "P", "status": "completed", "finished": True}, "unknown"),
-        ({"id": "P", "status": "failed", "finished": False}, "lost"),
-        ({"id": "P", "status": "canceled", "finished": False}, "lost"),
-        ({"id": "OTHER", "status": "failed", "finished": True}, "lost"),
+        # An answer that does not settle the project is not proof of absence.
+        ({"id": "P", "status": "failed", "finished": False}, "unknown"),
+        ({"id": "P", "status": "canceled", "finished": False}, "unknown"),
+        ({"id": "OTHER", "status": "failed", "finished": True}, "unknown"),
+        ({}, "unknown"),
         ({"id": "P", "status": "processing", "finished": False}, "active"),
     ],
 )
@@ -621,9 +623,11 @@ def stop_timers(api: ProjectsApi) -> None:
         ({"retain_failure_message": True}, 4081, False),
         ({"retain_failure_message": True}, 4081, True),
         ({"retain_failure_message": True}, 4079, False),
+        ({"retain_failure_message": True}, 4004, False),
+        ({}, 4004, False),
     ],
 )
-async def test_create_retains_only_opted_in_early_subscription_refusals(
+async def test_create_retains_only_opted_in_early_refusals(
     options, code, restore_during_send
 ) -> None:
     api, client, events, _ = restart_harness()
@@ -655,7 +659,7 @@ async def test_create_retains_only_opted_in_early_subscription_refusals(
         error = {"code": code, "message": message}
         assert events == [{"type": "error", "projectId": project.id, "error": error}]
         assert api.tracked_projects == [project]
-        if opted_in and code == 4081:
+        if opted_in:
             assert project.status == "failed"
             assert project.error == error
             assert project.recovered == restore_during_send
@@ -984,11 +988,10 @@ async def test_a_request_refused_while_the_socket_restarts_is_resubmitted_once()
     assert client.socket.sent == [{"type": "jobRequest", "data": request}], "resubmitted once"
     assert [e for e in events if e["type"] == "error"] == [], "no error surfaced"
     assert project.id not in api._awaiting_resubmit
-    assert api._unadmitted_requests[project.id] is request
+    assert project.id not in api._unadmitted_requests, "the one resubmission is used"
     assert api._recheck_timer is not None, "the re-sent project is re-checked after its grace"
 
     # A second refusal is not retried again: it surfaces.
-    del api._unadmitted_requests[project.id]
     client.socket.emit("jobError", refusal)
     assert project.status == "failed", "a request with nothing left to resubmit fails"
     assert project.error == {"code": 1001, "message": "Server is restarting"}
@@ -1065,3 +1068,221 @@ async def test_a_request_lost_to_a_socket_drop_is_resent_once(dropped: bool) -> 
     assert second[project.id] == {"state": "lost"}, "a resent request that vanishes is lost"
     assert len(client.socket.sent) == 1, "only one resend per project"
     stop_timers(api)
+
+
+# Submission recovery from JS SDK 5.91.1 and 5.91.2 (sogni-client
+# scripts/check-project-recovery.cjs and check-project-admission-recovery.cjs).
+
+
+async def test_a_restart_refusal_during_submission_is_sent_once_more() -> None:
+    # A 1001 refusal that reaches the SDK before create() tracks the project means
+    # it was never admitted: the project stays pending and recovery sends it again.
+    # This socket fake has no connection tracking, so the resend is immediate;
+    # on the SDK's own socket an opted-in request first waits out the admission
+    # window (tests/test_admission_recovery.py).
+    api, client, events, _ = restart_harness()
+    api.get_model_options = AsyncMock(return_value={"type": "image"})
+    sends: list[dict[str, Any]] = []
+
+    async def send(message_type: str, wire: dict[str, Any]) -> None:
+        sends.append(wire)
+        if len(sends) == 1:
+            client.socket.emit(
+                "jobError",
+                {"jobID": wire["jobID"], "error": "1001", "error_message": "Server restarting"},
+            )
+
+    client.socket.send = send
+    project = await api.create(
+        type="image",
+        model_id="flux",
+        positive_prompt="Clouds",
+        number_of_media=1,
+        retain_failure_message=True,
+    )
+    try:
+        assert project.status == "pending"
+        assert project.error is None
+        assert api._recheck_timer is not None, "recovery looks at it after the grace"
+        assert await api._resend_undelivered(project.id) is True
+        assert len(sends) == 2 and sends[1] is sends[0], "the same request, once more"
+        assert await api._resend_undelivered(project.id) is False
+        assert len(sends) == 2
+    finally:
+        stop_timers(api)
+        settle(project)
+
+
+async def test_a_restart_refusal_after_a_recovery_resend_fails_the_project() -> None:
+    api, client, events, _ = restart_harness()
+    project = track(api)
+    request = {"jobID": project.id, "keyFrames": [{"modelID": "flux1-schnell-fp8"}]}
+    api._unadmitted_requests[project.id] = request
+    api._sent_on_generation[project.id] = api._transport_generation
+    client.emit("connecting", {"network": "fast"})
+    client.emit("connected", {"network": "fast"})
+    api._clear_authenticated_timer()
+    client.rest.responses.extend([ApiError(404, {"message": "not found"})] * 3)
+    assert (await api.resolve_missing([project.id]))[project.id] == {"state": "active"}
+    assert len(client.socket.sent) == 1
+
+    client.socket.emit(
+        "jobError", {"jobID": project.id, "error": "1001", "error_message": "Server restarting"}
+    )
+    client.emit("connected", {"network": "fast"})
+    await asyncio.sleep(0.02)
+    try:
+        assert project.status == "failed", "the retry already used the one resubmission"
+        assert project.error == {"code": 1001, "message": "Server restarting"}
+        assert len(client.socket.sent) == 1, "a restart refusal cannot cause a third write"
+    finally:
+        stop_timers(api)
+        settle(project)
+
+
+@pytest.mark.parametrize(
+    ("event", "data"),
+    [
+        ("jobProgress", {"imgID": "IMG", "progress": 0.5}),
+        ("jobETA", {"imgID": "IMG", "etaSeconds": 4}),
+        ("jobResult", {"imgID": "IMG", "userCanceled": True}),
+        ("projectQueue", {"position": 2}),
+        ("jobRetry", {"imgID": "IMG", "jobIndex": 0}),
+    ],
+)
+async def test_any_server_frame_for_a_request_acknowledges_it(event: str, data: Any) -> None:
+    # Once the server has mentioned a request, it was admitted: it can never be
+    # resent, whatever happens to the connection afterwards.
+    api, client, _events, _ = restart_harness()
+    api._unadmitted_requests["P-ACK"] = {"jobID": "P-ACK"}
+    api._sent_on_generation["P-ACK"] = -1
+    client.socket.emit(event, {"jobID": "P-ACK", **data})
+    await asyncio.sleep(0)
+    try:
+        assert "P-ACK" not in api._unadmitted_requests
+        assert await api._resend_undelivered("P-ACK") is False
+        assert client.socket.sent == []
+    finally:
+        for task in tuple(api._background_tasks):
+            task.cancel()
+        stop_timers(api)
+
+
+@pytest.mark.parametrize("known_by", ["record", "live list", "status lookup"])
+async def test_an_affirmative_lookup_rules_out_a_later_resend(known_by: str) -> None:
+    client = FakeClient(socket_responses={"/api/v1/artist/projects/active": {"projects": []}})
+    api = ProjectsApi(client)
+    api._recovery_tuning.update(
+        {"missing_project_attempts": 1, "recently_created_grace_seconds": 0}
+    )
+    project = track(api)
+    request = {"jobID": project.id, "keyFrames": [{"modelID": "flux1-schnell-fp8"}]}
+    api._unadmitted_requests[project.id] = request
+    api._sent_on_generation[project.id] = -1
+    try:
+        if known_by == "record":
+            client.rest.responses.append({"data": {"project": {"id": project.id}}})
+            assert (await api.resolve_missing([project.id]))[project.id]["state"] == "finished"
+        elif known_by == "live list":
+            client.rest.responses.append(ApiError(404, {}))
+            client.socket.responses["/api/v1/artist/projects/active"] = {
+                "projects": [{"id": project.id}]
+            }
+            assert await api.resolve_missing([project.id]) == {project.id: {"state": "active"}}
+            client.socket.responses["/api/v1/artist/projects/active"] = {"projects": []}
+        else:
+            client.rest.responses.append(ApiError(404, {}))
+            client.rest.responses.append(
+                {"data": {"project": {"id": project.id, "status": "queued", "finished": False}}}
+            )
+            assert await api.resolve_missing([project.id]) == {project.id: {"state": "active"}}
+        assert project.id not in api._unadmitted_requests
+        # A later pass that finds nothing cannot replay an admitted request.
+        client.emit("connecting", {"network": "fast"})
+        client.emit("connected", {"network": "fast"})
+        api._clear_authenticated_timer()
+        client.rest.responses.extend([ApiError(404, {})] * 2)
+        assert await api.resolve_missing([project.id]) == {project.id: {"state": "lost"}}
+        assert client.socket.sent == []
+    finally:
+        stop_timers(api)
+
+
+async def test_a_completed_project_in_the_snapshot_acknowledges_its_request() -> None:
+    api, _client, _events, _ = restart_harness()
+    completed = recovered_project(id="DONE", status="completed")
+    snapshot = {"activeProjects": [], "unclaimedCompletedProjects": [completed]}
+    try:
+        await api._reconcile(snapshot, "manual", 0)
+        # Listed again by a later snapshot, after its request was recorded.
+        api._unadmitted_requests["DONE"] = {"jobID": "DONE"}
+        await api._reconcile(snapshot, "manual", 0)
+        assert "DONE" not in api._unadmitted_requests
+    finally:
+        stop_timers(api)
+
+
+async def test_a_request_acknowledged_during_the_lookups_is_active_not_resent() -> None:
+    api, client, _events, _ = restart_harness()
+    project = track(api)
+    api._unadmitted_requests[project.id] = {"jobID": project.id}
+    api._sent_on_generation[project.id] = -1
+
+    async def absent(_project_id: str) -> dict[str, Any]:
+        # A live frame lands while the REST lookups are in flight.
+        client.socket.emit("jobState", {"jobID": project.id, "type": "queued"})
+        raise ApiError(404, {})
+
+    api.get = absent  # type: ignore[method-assign]
+    api.get_status = AsyncMock(side_effect=ApiError(404, {}))
+    try:
+        assert await api.resolve_missing([project.id], attempts=1) == {
+            project.id: {"state": "active"}
+        }
+        assert client.socket.sent == []
+    finally:
+        stop_timers(api)
+
+
+async def test_an_incomplete_live_list_is_unknown_not_empty() -> None:
+    client = FakeClient(
+        socket_responses={
+            "/api/v1/artist/projects/active": {"projects": [{"id": "A"}, {"name": "no id"}]}
+        }
+    )
+    api = ProjectsApi(client)
+    assert await api._list_active_project_ids() is None
+
+
+async def test_an_earlier_recheck_is_never_pushed_back() -> None:
+    api, _client, _events, _ = restart_harness()
+    try:
+        api._schedule_recheck(0.05)
+        first = api._recheck_timer
+        assert first is not None
+        api._schedule_recheck(10)
+        assert api._recheck_timer is first, "a later request keeps the earlier recheck"
+        api._schedule_recheck(0.01)
+        assert api._recheck_timer is not None and api._recheck_timer.when() < first.when()
+        assert first.cancelled()
+    finally:
+        stop_timers(api)
+
+
+async def test_the_recheck_runs_when_the_first_deferred_project_can_be_judged() -> None:
+    api, _client, _events, _ = restart_harness()
+    api._recovery_tuning["recently_created_grace_seconds"] = 5
+    loop = asyncio.get_running_loop()
+    newer = track(api, started_seconds_ago=0)
+    older = track(api, started_seconds_ago=0)
+    api._submitted_at[newer.id] = time.time()
+    api._submitted_at[older.id] = time.time() - 3
+    try:
+        result = await api._reconcile(
+            {"activeProjects": [], "unclaimedCompletedProjects": []}, "manual", time.time()
+        )
+        assert result["lost"] == []
+        assert api._recheck_timer is not None
+        assert api._recheck_timer.when() - loop.time() < 3, "judged as soon as the older can be"
+    finally:
+        stop_timers(api)

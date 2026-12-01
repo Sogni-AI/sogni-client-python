@@ -9,13 +9,14 @@ import logging
 import math
 import random
 import re
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 from websockets.asyncio.client import connect as websocket_connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.protocol import State
 
 from ._http import request_with_redirects, stream_with_redirects
 from .attribution import (
@@ -47,6 +48,18 @@ SEND_READY_TIMEOUT_SECONDS = 30.0
 # silent this long, send anyway rather than stall on an older server.
 AUTHENTICATED_FALLBACK_SECONDS = 10.0
 READY_POLL_SECONDS = 0.1
+# How long a close waits for the peer's answer before the connection is
+# aborted. Recovery relies on it to replace a connection whose peer went silent.
+WS_CLOSE_TIMEOUT_SECONDS = 5.0
+# Close code for retiring a connection that may still hold an unadmitted
+# submission; recoverable, so the normal reconnect path replaces it.
+_RECOVERY_CLOSE_CODE = 3001
+# The server closes the connection with this code when a jobRequest reuses a
+# project ID it already admitted.
+_PROJECT_ID_IN_USE_CODE = 4037
+# A 4037 this soon after a recovery write on the same connection is that retry
+# meeting its admitted original, not a reason to end the session.
+_RECOVERY_DUPLICATE_WINDOW_SECONDS = 60.0
 PLAIN_TEXT_ERROR_MAX_LENGTH = 500
 ERROR_BODY_EXCERPT_LENGTH = 200
 MEDIA_CAPABILITY = "ciphertext-v1"
@@ -114,6 +127,13 @@ def _non_json_error_message(response: httpx.Response, text: str) -> str:
 
 def _is_not_recoverable(code: int) -> bool:
     return 4000 <= code < 5000
+
+
+def _accepts_frames(socket: Any) -> bool:
+    """Whether the socket still takes frames. websockets refuses them once a
+    close has started; sockets without a ``state`` are treated as open."""
+
+    return getattr(socket, "state", State.OPEN) is State.OPEN
 
 
 def _connection_error_diagnostics(error: BaseException | None) -> dict[str, int]:
@@ -370,6 +390,15 @@ class WebSocketClient(EventEmitter):
         self._socket: Any = None
         self._socket_session_version: int | None = None
         self._connection_generation = 0
+        # Numbers each opened socket. Recovery uses it to tell the connection an
+        # opted-in submission was written on from its replacement.
+        self._connection_serial = 0
+        # The socket of the latest recovery write and when it was written
+        # (loop time), to recognize the server's duplicate-project close.
+        self._last_recovery_write: tuple[Any, float] | None = None
+        # jobRequests whose sender asked which connection they go out on, by
+        # id() of the request while its send is in flight.
+        self._job_write_receipts: dict[int, dict[str, Any]] = {}
         self._reader_task: asyncio.Task[None] | None = None
         self._connect_lock = asyncio.Lock()
         self._intentional_close = False
@@ -495,7 +524,7 @@ class WebSocketClient(EventEmitter):
                 additional_headers=headers or None,
                 ping_interval=15,
                 ping_timeout=15,
-                close_timeout=5,
+                close_timeout=WS_CLOSE_TIMEOUT_SECONDS,
                 max_size=None,
             )
             try:
@@ -506,6 +535,7 @@ class WebSocketClient(EventEmitter):
                 await socket.close(code=1000, reason="Client session changed")
                 raise
             self._socket = socket
+            self._connection_serial += 1
             self._socket_session_version = self.auth.session_version
             # Cleared only once a socket is open: a failed attempt leaves the
             # reconnect loop in charge, so `send` keeps waiting for it.
@@ -575,6 +605,17 @@ class WebSocketClient(EventEmitter):
             )
             if socket is self._socket:
                 self._socket = None
+            recovery = self._last_recovery_write
+            if recovery is not None and recovery[0] is socket:
+                self._last_recovery_write = None
+                if (
+                    close_code == _PROJECT_ID_IN_USE_CODE
+                    and asyncio.get_running_loop().time() - recovery[1]
+                    <= _RECOVERY_DUPLICATE_WINDOW_SECONDS
+                ):
+                    # The retry met an original the server had admitted after
+                    # all. Reconnect: the snapshot hands that project back.
+                    close_code, close_reason = _RECOVERY_CLOSE_CODE, "Reconnecting"
             if current_connection and not self._intentional_close:
                 self._authenticated_socket = None
                 self._reconnect_expected = (
@@ -591,7 +632,37 @@ class WebSocketClient(EventEmitter):
     def _is_ready_for_work(self) -> bool:
         """The current socket is open and the server has accepted it for work."""
 
-        return self.is_connected and self._authenticated_socket is self._socket
+        return (
+            self.is_connected
+            and self._authenticated_socket is self._socket
+            and _accepts_frames(self._socket)
+        )
+
+    @property
+    def _admission_connection(self) -> int | None:
+        """The connection the server accepted for work, or ``None`` without one."""
+
+        return self._connection_serial if self._is_ready_for_work() else None
+
+    def _renew_admission_connection(self, connection: int) -> None:
+        """Close this connection if it is still current, so the normal
+        recoverable-close path replaces it.
+
+        websockets aborts a connection whose peer never answers the close
+        within its close timeout, which ends in the same reconnect.
+        """
+
+        socket = self._socket
+        if connection != self._connection_serial or socket is None or not _accepts_frames(socket):
+            return
+
+        async def close() -> None:
+            with contextlib.suppress(Exception):
+                await socket.close(code=_RECOVERY_CLOSE_CODE, reason="Reconnecting")
+
+        task = asyncio.create_task(close())
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
 
     def _expecting_reconnect(self) -> bool:
         return (
@@ -600,7 +671,9 @@ class WebSocketClient(EventEmitter):
             and self._socket_session_version == self.auth.session_version
         )
 
-    async def _wait_for_connection(self, timeout: float | None = None) -> None:
+    async def _wait_for_connection(
+        self, timeout: float | None = None, *, require_auth: bool = False
+    ) -> None:
         """Wait until the socket can carry work.
 
         An open socket is not enough: the server drops frames that arrive before
@@ -608,6 +681,8 @@ class WebSocketClient(EventEmitter):
         network blip) keeps the wait alive while the ApiClient reconnects, so
         work submitted during the gap goes out on the next connection instead of
         failing. A terminal close, a signed-out session, or the deadline ends it.
+        A socket whose close has started is not ready either. ``require_auth``
+        disables the fallback for older servers that never authenticate.
         """
 
         assert_session = self.auth.capture_session()
@@ -647,7 +722,12 @@ class WebSocketClient(EventEmitter):
                 if self._is_ready_for_work():
                     return
                 open_seconds = loop.time() - self._opened_at
-                if self.is_connected and open_seconds >= fallback_seconds:
+                if (
+                    not require_auth
+                    and self.is_connected
+                    and _accepts_frames(self._socket)
+                    and open_seconds >= fallback_seconds
+                ):
                     # An older server that never sends `authenticated`.
                     return
                 if (
@@ -668,6 +748,26 @@ class WebSocketClient(EventEmitter):
             remove_authenticated()
             remove_disconnected()
 
+    @contextlib.contextmanager
+    def _job_write_receipt(
+        self, request: dict[str, Any], *, recovery: bool = False
+    ) -> Iterator[dict[str, Any]]:
+        """While ``send`` writes this jobRequest, note the connection it went out
+        on in the yielded receipt (``connection`` stays ``None`` if it was not
+        written here).
+
+        ``recovery`` marks a retry of a request already sent once, so the
+        server's duplicate-project close on that connection reconnects instead
+        of ending the session.
+        """
+
+        receipt: dict[str, Any] = {"request": request, "recovery": recovery, "connection": None}
+        self._job_write_receipts[id(request)] = receipt
+        try:
+            yield receipt
+        finally:
+            self._job_write_receipts.pop(id(request), None)
+
     async def send(self, message_type: str, data: Any) -> None:
         assert_session = self.auth.capture_session()
         # While a recoverable close is being handled the ApiClient reconnects;
@@ -675,7 +775,14 @@ class WebSocketClient(EventEmitter):
         if not self.is_connected and not self._expecting_reconnect():
             await self.connect()
         assert_session()
-        await self._wait_for_connection()
+        # An opted-in submission is tied to the connection the server accepted
+        # for work, so it never goes out on an unauthenticated one.
+        require_auth = (
+            message_type == "jobRequest"
+            and isinstance(data, dict)
+            and data.get("retainFailureMessage") is True
+        )
+        await self._wait_for_connection(require_auth=require_auth)
         assert_session()
         socket = self._socket
         if socket is None:  # pragma: no cover - guarded by the wait above
@@ -683,6 +790,13 @@ class WebSocketClient(EventEmitter):
         envelope = json.dumps(
             {"type": message_type, "data": b64_json_encode(data)}, separators=(",", ":")
         )
+        receipt = self._job_write_receipts.get(id(data)) if message_type == "jobRequest" else None
+        if receipt is not None and receipt["request"] is data:
+            receipt["connection"] = self._connection_serial
+            if receipt["recovery"]:
+                # Before the write: a large frame can wait for the buffer to
+                # drain, and the server may answer it in the meantime.
+                self._last_recovery_write = (socket, asyncio.get_running_loop().time())
         await socket.send(envelope)
         assert_session()
 

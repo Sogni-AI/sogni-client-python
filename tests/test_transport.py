@@ -15,6 +15,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.frames import Close
 from websockets.http11 import Response
+from websockets.protocol import State
 
 from sogni_client import __version__
 from sogni_client.auth import ApiKeyAuthManager
@@ -751,6 +752,154 @@ async def test_send_waits_for_the_reconnect_loop_and_times_out_if_it_never_comes
         await client.aclose()
 
 
+@pytest.mark.asyncio
+async def test_send_waits_for_the_replacement_of_a_closing_socket() -> None:
+    # A close can begin after the server authenticated the socket and before the
+    # write. websockets refuses a frame on a closing connection, so the send waits
+    # for the replacement (mirrors check-socket-send-readiness.cjs CLOSE-BEFORE-WRITE).
+    async with ReadinessServer() as server:
+        client = await authenticated_socket_client(server.url, "APP-CLOSING")
+        authenticated = asyncio.get_running_loop().create_future()
+        client.once("authenticated", lambda data: authenticated.set_result(data))
+        await client.connect()
+        await asyncio.wait_for(authenticated, 1)
+        reconnects: list[asyncio.Future[Any]] = []
+
+        async def reconnect() -> None:
+            await asyncio.sleep(0.01)
+            await client.connect()
+
+        client.once(
+            "disconnected", lambda _data: reconnects.append(asyncio.ensure_future(reconnect()))
+        )
+        socket = client._socket
+        closing = asyncio.create_task(socket.close(1001, "Going away"))
+        await asyncio.sleep(0)
+        assert socket.state is State.CLOSING
+        try:
+            await asyncio.wait_for(client.send("jobRequest", {"jobID": "CLOSE-BEFORE-WRITE"}), 2)
+            await asyncio.sleep(0.05)
+            assert [(r["data"]["jobID"], r["authenticated"]) for r in server.received] == [
+                ("CLOSE-BEFORE-WRITE", True)
+            ], "delivered once, on the authenticated replacement"
+            assert server.connections == 2
+        finally:
+            await closing
+            await asyncio.gather(*reconnects, return_exceptions=True)
+            await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_opted_in_submissions_never_use_the_silent_socket_fallback() -> None:
+    # An opted-in submission is tied to the connection the server accepted for
+    # work, so it waits for `authenticated` even where a plain send falls back.
+    auth = ApiKeyAuthManager()
+    await auth.authenticate("key")
+    factory = FakeSocketFactory(authenticate=False)
+    client = WebSocketClient("wss://socket.sogni.ai", auth, "APP", "fast", connect_factory=factory)
+    client._send_ready_tuning["authenticated_fallback_seconds"] = 0.02
+    client._send_ready_tuning["timeout_seconds"] = 0.15
+    try:
+        with pytest.raises(TimeoutError, match="WebSocket connection timeout"):
+            await client.send("jobRequest", {"jobID": "OPTED-IN", "retainFailureMessage": True})
+        assert factory.socket.sent == []
+        assert client._admission_connection is None, "no admission writer before authentication"
+        await client.send("jobRequest", {"jobID": "LEGACY"})
+        assert len(factory.socket.sent) == 1, "a plain send still falls back"
+    finally:
+        await client.aclose()
+
+
+async def _api_client_on(server: ReadinessServer, app_id: str) -> ApiClient:
+    fake_http = FakeHttpClient()
+    client = ApiClient(
+        base_url="https://api.sogni.ai",
+        socket_url=server.url,
+        app_id=app_id,
+        network="fast",
+        auth_type="apiKey",
+        http_client=fake_http,
+        socket_http_client=fake_http,
+    )
+    authenticated = asyncio.get_running_loop().create_future()
+    client.socket.once("authenticated", lambda data: authenticated.set_result(data))
+    await client.auth.authenticate("key")
+    await asyncio.wait_for(authenticated, 2)
+    return client
+
+
+@pytest.mark.asyncio
+async def test_renewing_the_admission_connection_replaces_it_and_keeps_the_session(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("sogni_client.transport.WS_RECONNECT_BASE_DELAY", 0.01)
+    async with ReadinessServer() as server:
+        client = await _api_client_on(server, "APP-RENEW")
+        disconnects: list[Any] = []
+        client.socket.on("disconnected", disconnects.append)
+        try:
+            first = client.socket._admission_connection
+            assert first is not None
+            replaced = asyncio.get_running_loop().create_future()
+            client.socket.once("authenticated", lambda data: replaced.set_result(data))
+            client.socket._renew_admission_connection(first)
+            await asyncio.wait_for(replaced, 2)
+            assert disconnects == [{"code": 3001, "reason": "Reconnecting"}]
+            assert client.auth.is_authenticated is True
+            second = client.socket._admission_connection
+            assert second is not None and second != first
+            assert server.connections == 2
+
+            # A writer that was already replaced is not closed again.
+            client.socket._renew_admission_connection(first)
+            await asyncio.sleep(0.05)
+            assert server.connections == 2
+            assert client.socket._admission_connection == second
+        finally:
+            await client.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["recovery write", "original write", "window expired"])
+async def test_a_duplicate_project_close_after_a_recovery_write_keeps_the_session(
+    monkeypatch: pytest.MonkeyPatch, scenario: str
+) -> None:
+    # The server closes with 4037 when a jobID is already in use. Within a minute
+    # of a recovery write on that socket it is the retry meeting an admitted
+    # original: reconnect so the snapshot returns it. Otherwise 4037 stays terminal.
+    monkeypatch.setattr("sogni_client.transport.WS_RECONNECT_BASE_DELAY", 0.01)
+    if scenario == "window expired":
+        monkeypatch.setattr("sogni_client.transport._RECOVERY_DUPLICATE_WINDOW_SECONDS", 0.0)
+    async with ReadinessServer() as server:
+        client = await _api_client_on(server, "APP-DUPLICATE")
+        disconnects: list[Any] = []
+        client.socket.on("disconnected", disconnects.append)
+        try:
+            request = {"jobID": "DUPLICATE"}
+            if scenario == "original write":
+                await client.socket.send("jobRequest", request)
+            else:
+                with client.socket._job_write_receipt(request, recovery=True) as receipt:
+                    await client.socket.send("jobRequest", request)
+                assert receipt["connection"] == client.socket._admission_connection
+            reconnected = asyncio.get_running_loop().create_future()
+            client.socket.once("authenticated", lambda data: reconnected.set_result(data))
+            await asyncio.sleep(0.02)
+            await server.close_all(4037, "Project ID already used")
+            if scenario == "recovery write":
+                await asyncio.wait_for(reconnected, 2)
+                assert disconnects == [{"code": 3001, "reason": "Reconnecting"}]
+                assert client.auth.is_authenticated is True
+                assert server.connections == 2
+            else:
+                await asyncio.sleep(0.1)
+                assert disconnects == [{"code": 4037, "reason": "Project ID already used"}]
+                assert client.auth.is_authenticated is False
+                assert server.connections == 1
+        finally:
+            await client.aclose()
+
+
 # Transport diagnostics never reach a logger with credentials (mirrors
 # sogni-client scripts/check-websocket-diagnostics.cjs). A connection failure can
 # carry the upgrade request, its URL and its `api-key` / `Authorization` headers
@@ -867,3 +1016,35 @@ async def test_receive_loop_failure_logs_without_raw_message(
         _assert_no_credential(records)
     finally:
         await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_an_unanswered_renewal_close_is_aborted_and_the_connection_replaced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Recovery retires a connection with a close the peer may never answer. The
+    # close timeout aborts it into the same reconnect (the JS SDK uses its own
+    # timer for this; websockets has one built in).
+    monkeypatch.setattr("sogni_client.transport.WS_RECONNECT_BASE_DELAY", 0.01)
+    monkeypatch.setattr("sogni_client.transport.WS_CLOSE_TIMEOUT_SECONDS", 0.1)
+    async with ReadinessServer() as server:
+        client = await _api_client_on(server, "APP-SILENT")
+        disconnects: list[Any] = []
+        client.socket.on("disconnected", disconnects.append)
+        silent = list(server.live)
+        try:
+            for ws in silent:
+                ws.transport.pause_reading()
+            replaced = asyncio.get_running_loop().create_future()
+            client.socket.once("authenticated", lambda data: replaced.set_result(data))
+            connection = client.socket._admission_connection
+            assert connection is not None
+            client.socket._renew_admission_connection(connection)
+            await asyncio.wait_for(replaced, 2)
+            assert disconnects == [{"code": 1006, "reason": ""}]
+            assert client.auth.is_authenticated is True
+            assert server.connections == 2
+        finally:
+            for ws in silent:
+                ws.transport.abort()
+            await client.aclose()
