@@ -7365,6 +7365,14 @@ class ProjectsApi(EventEmitter):
             and code == _SERVER_RESTARTING_ERROR_CODE
             and data.get("jobID", "") in self._submitting_refusals
         )
+        project_id = data.get("jobID", "")
+        if (
+            not data.get("imgID")
+            and code == 4103
+            and project_id in self._unadmitted_requests
+            and self._project(project_id) is None
+        ):
+            self._submitting_refusals[project_id] = None
         if not restart_while_submitting:
             self._unadmitted_requests.pop(data.get("jobID", ""), None)
         if code is not None:

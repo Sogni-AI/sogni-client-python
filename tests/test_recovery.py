@@ -618,6 +618,8 @@ def stop_timers(api: ProjectsApi) -> None:
     ("options", "code", "restore_during_send"),
     [
         ({}, 4081, False),
+        ({}, 4103, False),
+        ({"retain_failure_message": True}, 4103, False),
         ({"retain_failure_message": False}, 4081, False),
         ({"retain_failure_message": 1}, 4081, False),
         ({"retain_failure_message": True}, 4081, False),
@@ -627,12 +629,13 @@ def stop_timers(api: ProjectsApi) -> None:
         ({}, 4004, False),
     ],
 )
-async def test_create_retains_only_opted_in_early_refusals(
+async def test_create_retains_early_consent_and_opted_in_refusals(
     options, code, restore_during_send
 ) -> None:
     api, client, events, _ = restart_harness()
     api.get_model_options = AsyncMock(return_value={"type": "image"})
-    message = "This feature requires a subscription."
+    message = "Review the likeness agreement." if code == 4103 else "This feature requires a subscription."
+    detail = {"consentRequired": {"key": "seedance-2-5-uncensored", "version": 2, "modelId": "seedance-2-5-flash"}} if code == 4103 else {}
     opted_in = options.get("retain_failure_message") is True
 
     async def send(message_type, wire):
@@ -644,7 +647,7 @@ async def test_create_retains_only_opted_in_early_refusals(
         else:
             assert "retainFailureMessage" not in wire
         client.socket.emit(
-            "jobError", {"jobID": wire["jobID"], "error": str(code), "error_message": message}
+            "jobError", {"jobID": wire["jobID"], "error": str(code), "error_message": message, **detail}
         )
         if restore_during_send:
             await api._reconcile(
@@ -656,10 +659,10 @@ async def test_create_retains_only_opted_in_early_refusals(
         type="image", model_id="flux", positive_prompt="Clouds", number_of_media=1, **options
     )
     try:
-        error = {"code": code, "message": message}
+        error = {"code": code, "message": message, **detail}
         assert events == [{"type": "error", "projectId": project.id, "error": error}]
         assert api.tracked_projects == [project]
-        if opted_in:
+        if opted_in or code == 4103:
             assert project.status == "failed"
             assert project.error == error
             assert project.recovered == restore_during_send
