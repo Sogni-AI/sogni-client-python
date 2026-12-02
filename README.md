@@ -343,16 +343,16 @@ ids, not a request option: `minimax-h3-fastvideo-int8_t2v_turbo_2stage`,
 `minimax-h3-fastvideo-int8_ia2v_turbo_2stage`,
 `minimax-h3-fastvideo-int8_flfa2v_turbo_2stage` and
 `minimax-h3-fastvideo-int8_a2v_turbo_2stage`, plus the Ref2VA Two-Stage ids
-`minimax-h3-ref2va-fp8_r2v_2stage` (Standard, 20 steps) and
-`minimax-h3-ref2va-fp8_r2v_balanced_2stage` (Balanced, 8 steps) and FastH3
+`minimax-h3-ref2va-fp8_r2v_2stage` (Standard) and
+`minimax-h3-ref2va-fp8_r2v_balanced_2stage` (Balanced) and FastH3
 Reference Two-Stage `minimax-h3-fastvideo-omni-int8_r2v_turbo_2stage`. Each FastH3
-id takes exactly the request of its FastH3 Turbo id (canvas, frames, 4 steps,
-Euler/simple, inputs, LoRAs), each Ref2VA id the request of its one-stage
+id takes exactly the request of its FastH3 Turbo id (canvas, frames, inputs,
+LoRAs), each Ref2VA id the request of its one-stage
 R2V id (canvas, frames, steps, sampling, references, LoRAs), and FastH3 Reference
 Two-Stage the request of `minimax-h3-fastvideo-omni-int8_r2v_turbo`.
 The tier renders the canvas, then the worker enlarges it 2× and refines it, so the
 clip is delivered at exactly twice the canvas width and height with the same
-frame count, 24 fps timing and audio. Keep `width`/`height` on the normal H3 grid
+frame count, timing and audio. Keep `width`/`height` on the normal H3 grid
 and pick the canvas for the delivery you want:
 
 | Choice | Canvas to send | Delivered |
@@ -446,7 +446,8 @@ project = await sogni.projects.create(
 
 Available in version 5.58.0 and later.
 
-Every H3 workflow except text-to-video accepts `keyframes`, 24 ids in all
+Every H3 workflow except text-to-video and MiniMax H3 Control accepts `keyframes`,
+24 ids in all
 (`is_minimax_h3_keyframe_model()`): image-to-video and first/last-frame on every
 tier (Standard, Balanced, LightX2V Turbo, FastH3 Turbo and FastH3 Two-Stage), the
 six FastH3 Sound to Video ids (ia2v, flfa2v, a2v, one- and two-stage) and the eight
@@ -454,7 +455,7 @@ r2v ids. A request takes up to `MINIMAX_H3_MAX_KEYFRAMES` (8) still images
 pinned at chosen frames between the first and last frame, alongside the
 workflow's own uploads. Each entry is
 `{"image": ..., "frame_index": ...}` (`frameIndex` works too). `frame_index` is the
-0-based frame at 24 fps, an `int` from 1 to `frames - 2` of the job's frame count,
+0-based frame, an `int` from 1 to `frames - 2` of the job's frame count,
 each frame used once. To convert seconds, use `int(seconds * 24 + 0.5)`, which
 rounds halves up like the JavaScript SDK's `Math.round`; Python's `round()` rounds
 halves to even.
@@ -547,8 +548,7 @@ project = await sogni.projects.create(
 model for mature themes. It takes the same references, keyframes and catalog
 LoRAs as the other r2v ids. Its optional `minimax-h3-prism-int8_r2v_2stage`
 id delivers twice the canvas, with the same size choices as the other MiniMax
-two-stage models. Its recipe is fixed at 8 Euler steps, so omit `steps` or send 8;
-the schedule is not a request option. It is subject to server authorization and
+two-stage models. Omit `steps`. It is subject to server authorization and
 needs the Sensitive Content Filter off (`disableNSFWFilter=True`).
 
 For local `chat.tools.execute` calls, use `videoModel="minimax-h3-r2v-prism"`
@@ -564,7 +564,7 @@ to extend (`is_minimax_h3_extend_model()` in `sogni_client.utils`): Standard
 `minimax-h3-fl2va-fp8_t2v`, Balanced `minimax-h3-fl2va-fp8_t2v_balanced`, FastH3
 `minimax-h3-fastvideo-int8_t2v_turbo` and FastH3 Two-Stage
 `minimax-h3-fastvideo-int8_t2v_turbo_2stage`. The worker continues the source
-from its last 22 frames (0.92 s at 24 fps) and their audio, and the new footage
+from its last 22 frames (0.92 s) and their audio, and the new footage
 starts on the frame after the source's last frame, `frames - 22` frames long.
 LightX2V Turbo
 (`minimax-h3-fl2va-fp8_t2v_turbo`) and every other model refuse a source. The
@@ -593,6 +593,69 @@ project = await sogni.projects.create(
     height=768,
 )
 ```
+
+## MiniMax H3 Control
+
+MiniMax H3 Control (`minimax-h3-ref2va-fp8_v2v_controlnet`) makes a new video
+that follows the structure of a source video (its depth, pose, edges or straight
+lines), and can regenerate a masked part of the source. It is an opt-in model:
+nothing routes to it unless you name it. It needs a worker GPU with at least
+32 GB of VRAM and runs on both the `fast` and `relaxed` networks. It is for paid
+plans: an Unlimited subscription covers it, Premium Spark or SOGNI also pay for
+it, and free Spark credits can't run it.
+
+- Size: 1344×768 by default. Each side is 480-1344 px on a 32 px grid, up to
+  1,032,192 pixels in total.
+- Length: 124-362 frames in steps of 17 (5.17-15.08 s). Set `frames` or
+  `duration`.
+- The clip has generated audio by default.
+
+```python
+project = await sogni.projects.create(
+    type="video",
+    network="fast",
+    model_id="minimax-h3-ref2va-fp8_v2v_controlnet",
+    number_of_media=1,
+    positive_prompt="The dancer turns beneath warm stage lights, now in a red coat.",
+    reference_video="dance.mp4",
+    control_net={"name": "depth", "strength": 1},
+    width=1344,
+    height=768,
+    frames=124,
+)
+```
+
+`control_net["name"]` picks the guide: `canny` (edges), `depth`, `pose`, `hed`
+(soft edges), `mlsd` (straight lines) or `inpaint`. Without `control_net` the
+server uses `depth`.
+
+- `reference_video` is the source video. For canny, depth, pose, hed and mlsd
+  the worker extracts the map from it.
+- `control_video` is a map video you prepared for the chosen guide, such as a
+  depth or pose clip. The worker uses it as it is, without extraction. You can
+  also pass prepared maps as `reference_video` with `"preprocess": False` in
+  `control_net`. Without a mask, `control_video` can be the only video.
+- `reference_mask` (an image) or `reference_mask_video` (a moving mask), not
+  both. Paint white over what you want to replace. With
+  `"preserve_unmasked": True` (still masks only) everything outside the mask is
+  kept exactly as it was in the source; without it the whole clip is redrawn
+  with the same layout and motion, so faces and lettering outside the mask can
+  change. A mask needs the source `reference_video` and works with every
+  control type; `inpaint` requires one.
+- `reference_image` is optional and guides how the subject looks. It does not
+  set the first frame.
+- `video_start` trims every input video from the same point. The worker
+  resamples the inputs to the output frame rate and scales and center-crops
+  them to the output size.
+
+`control_net["strength"]` runs from 0 to 1 (default 1).
+`control_net["preserve_unmasked"]` is off unless you set it to `True`, and is
+refused with `reference_mask_video` or without a mask. `"guidance_start"` and
+`"guidance_end"` in `control_net` set the part of sampling where the guide
+applies, as fractions from 0 to 1 (defaults 0 and 1). The model does not take
+`reference_image_end`, extra references, uploaded audio, a voice reference or
+`keyframes`. Other models ignore `control_video`, `reference_mask_video`,
+`preprocess`, `guidance_start` and `guidance_end`.
 
 ## GPT Image 2.5
 
@@ -1459,7 +1522,7 @@ streaming chat, workflows, templates, replay, and the canonical 30 hosted-tool
 schemas.
 
 Current model and transport coverage includes LTX 2.5, MiniMax H3 in all four
-tiers (Standard, 8-step Balanced, 4-step LightX2V Turbo, and the separate
+tiers (Standard, Balanced, LightX2V Turbo, and the separate
 FastH3 `fastvideo-int8` Turbo engine with its audio-guide ia2v/flfa2v/a2v modes and
 Two-Stage 720p/1080p/2K ids, FastH3 Reference
 `minimax-h3-fastvideo-omni-int8_r2v_turbo` with its Two-Stage id (catalog and
