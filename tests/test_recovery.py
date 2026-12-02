@@ -635,8 +635,22 @@ async def test_create_retains_early_consent_and_opted_in_refusals(
 ) -> None:
     api, client, events, _ = restart_harness()
     api.get_model_options = AsyncMock(return_value={"type": "image"})
-    message = "Review the likeness agreement." if code == 4103 else "This feature requires a subscription."
-    detail = {"consentRequired": {"key": "seedance-2-5-uncensored", "version": 2, "modelId": "seedance-2-5-flash"}} if code == 4103 else {}
+    message = (
+        "Review the likeness agreement."
+        if code == 4103
+        else "This feature requires a subscription."
+    )
+    detail = (
+        {
+            "consentRequired": {
+                "key": "seedance-2-5-uncensored",
+                "version": 2,
+                "modelId": "seedance-2-5-flash",
+            }
+        }
+        if code == 4103
+        else {}
+    )
     opted_in = options.get("retain_failure_message") is True
     wire_detail = {"consentVerificationUnavailable": True} if code == 4007 else detail
 
@@ -649,7 +663,8 @@ async def test_create_retains_early_consent_and_opted_in_refusals(
         else:
             assert "retainFailureMessage" not in wire
         client.socket.emit(
-            "jobError", {"jobID": wire["jobID"], "error": str(code), "error_message": message, **wire_detail}
+            "jobError",
+            {"jobID": wire["jobID"], "error": str(code), "error_message": message, **wire_detail},
         )
         if restore_during_send:
             await api._reconcile(

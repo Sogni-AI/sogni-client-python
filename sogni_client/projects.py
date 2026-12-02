@@ -21,7 +21,11 @@ from .assets import ReusableUploads
 from .attribution import workload_attribution_to_wire_fields
 from .auth import ACCOUNT_CHANGED_MESSAGE, RequestSessionError, request_session_ended
 from .errors import (
-    MEDIA_ENCRYPTION_ERROR_CODES, MODEL_CONSENT_REQUIRED_ERROR_CODE, ApiError, MediaEncryptionError, ProjectError,
+    MEDIA_ENCRYPTION_ERROR_CODES,
+    MODEL_CONSENT_REQUIRED_ERROR_CODE,
+    ApiError,
+    MediaEncryptionError,
+    ProjectError,
 )
 from .events import DataEntity, EventEmitter
 from .pay_as_you_go import (
