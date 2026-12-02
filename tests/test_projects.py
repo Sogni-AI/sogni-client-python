@@ -717,7 +717,7 @@ def test_wan3_and_seedance25_use_current_external_video_contracts() -> None:
             model_options("video"),
         )
 
-    seedance = create_job_request_message(
+    request = create_job_request_message(
         "seedance25",
         {
             "type": "video",
@@ -729,7 +729,9 @@ def test_wan3_and_seedance25_use_current_external_video_contracts() -> None:
             "referenceAudioUrls": ["https://cdn.example/audio.mp3"],
         },
         model_options("video"),
-    )["keyFrames"][0]
+    )
+    assert request["supportsSeedanceImageConsent"] is True
+    seedance = request["keyFrames"][0]
     assert seedance["frames"] == 721
     assert seedance["seedanceTaskType"] == "reference"
 

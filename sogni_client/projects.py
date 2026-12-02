@@ -20,7 +20,9 @@ from urllib.parse import quote
 from .assets import ReusableUploads
 from .attribution import workload_attribution_to_wire_fields
 from .auth import ACCOUNT_CHANGED_MESSAGE, RequestSessionError, request_session_ended
-from .errors import MEDIA_ENCRYPTION_ERROR_CODES, ApiError, MediaEncryptionError, ProjectError
+from .errors import (
+    MEDIA_ENCRYPTION_ERROR_CODES, MODEL_CONSENT_REQUIRED_ERROR_CODE, ApiError, MediaEncryptionError, ProjectError,
+)
 from .events import DataEntity, EventEmitter
 from .pay_as_you_go import (
     PAY_AS_YOU_GO_REFUSALS_CLEARING_OFFER,
@@ -3057,6 +3059,8 @@ def create_job_request_message(
     )
     if params.get("network"):
         template["network"] = params["network"]
+    if project_type == "video" and is_seedance_model(params["modelId"]):
+        template["supportsSeedanceImageConsent"] = True
     if params.get("retainFailureMessage") is True:
         template["retainFailureMessage"] = True
     if "priorityMode" in params:
@@ -7368,7 +7372,10 @@ class ProjectsApi(EventEmitter):
         project_id = data.get("jobID", "")
         if (
             not data.get("imgID")
-            and code == 4103
+            and (
+                code == MODEL_CONSENT_REQUIRED_ERROR_CODE
+                or (code == 4007 and data.get("consentVerificationUnavailable") is True)
+            )
             and project_id in self._unadmitted_requests
             and self._project(project_id) is None
         ):

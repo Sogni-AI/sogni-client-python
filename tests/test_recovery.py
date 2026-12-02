@@ -619,6 +619,7 @@ def stop_timers(api: ProjectsApi) -> None:
     [
         ({}, 4081, False),
         ({}, 4103, False),
+        ({}, 4007, False),
         ({"retain_failure_message": True}, 4103, False),
         ({"retain_failure_message": False}, 4081, False),
         ({"retain_failure_message": 1}, 4081, False),
@@ -637,6 +638,7 @@ async def test_create_retains_early_consent_and_opted_in_refusals(
     message = "Review the likeness agreement." if code == 4103 else "This feature requires a subscription."
     detail = {"consentRequired": {"key": "seedance-2-5-uncensored", "version": 2, "modelId": "seedance-2-5-flash"}} if code == 4103 else {}
     opted_in = options.get("retain_failure_message") is True
+    wire_detail = {"consentVerificationUnavailable": True} if code == 4007 else detail
 
     async def send(message_type, wire):
         assert message_type == "jobRequest"
@@ -647,7 +649,7 @@ async def test_create_retains_early_consent_and_opted_in_refusals(
         else:
             assert "retainFailureMessage" not in wire
         client.socket.emit(
-            "jobError", {"jobID": wire["jobID"], "error": str(code), "error_message": message, **detail}
+            "jobError", {"jobID": wire["jobID"], "error": str(code), "error_message": message, **wire_detail}
         )
         if restore_during_send:
             await api._reconcile(
@@ -662,7 +664,7 @@ async def test_create_retains_early_consent_and_opted_in_refusals(
         error = {"code": code, "message": message, **detail}
         assert events == [{"type": "error", "projectId": project.id, "error": error}]
         assert api.tracked_projects == [project]
-        if opted_in or code == 4103:
+        if opted_in or code in {4103, 4007}:
             assert project.status == "failed"
             assert project.error == error
             assert project.recovered == restore_during_send
