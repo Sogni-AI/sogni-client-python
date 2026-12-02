@@ -147,6 +147,31 @@ python examples/krea_identity_edit.py scene.png identity.png \
   --count 4
 ```
 
+## Direct a voice with Seed TTS 3.0
+
+Choose a preset from the model's voice catalog. Put the spoken words and inline cues in the
+script and describe the performance in `instruct`. Seed uses Premium Spark. Quote the number
+of billable characters per take, including spaces and cues. Each Han character counts twice.
+
+```python
+from sogni_client import count_seed_tts_characters
+
+script = "Wait. Is the cat flying this thing? [chuckles]Look at his little headset. Keep that shot."
+quote = await sogni.projects.estimate_audio_cost(
+    model="seed-tts-3-0", token_type="spark", network="fast", billing_mode="tokens",
+    duration=30, steps=1, number_of_media=1, characters=count_seed_tts_characters(script),
+)
+project = await sogni.projects.create(
+    type="audio", model_id="seed-tts-3-0", positive_prompt=script,
+    speaker="multi_male_michael_v3_uranus_bigtts", language="en",
+    instruct="Watch the rough cut with a friend. Say the last line like the decision is made.",
+    speech_delivery={"speed": 1.0, "volume": 1.0, "pitch": 0}, output_format="wav",
+    token_type="spark", network="fast", billing_mode="tokens", number_of_media=1,
+)
+```
+
+The quote API requires duration and steps for audio projects. Seed prices the script and take count.
+
 ## Generate speech with Qwen3-TTS
 
 Qwen3-TTS exposes three audio model IDs: studio voices, voice cloning, and

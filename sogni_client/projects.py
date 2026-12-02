@@ -3014,6 +3014,7 @@ def create_job_request_message(
             "shift",
             "speaker",
             "instruct",
+            "speechDelivery",
             "referenceText",
         ):
             if params.get(field) is not None:
@@ -6772,9 +6773,15 @@ class ProjectsApi(EventEmitter):
             data["steps"],
             data["numberOfMedia"],
         ]
+        characters = data.get("characters")
         response = await self.client.socket.get(
             "/api/v1/job-audio/estimate/" + "/".join(quote(str(item), safe="") for item in path),
             {
+                **(
+                    {"characters": int(characters)}
+                    if _is_safe_integer(characters) and characters > 0
+                    else {}
+                ),
                 # Unpinned, the job renders on the connection's network, so
                 # quote that one.
                 "network": data.get("network") or self._current_network(),

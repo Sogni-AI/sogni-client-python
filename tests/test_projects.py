@@ -507,6 +507,55 @@ def test_audio_request_keeps_audio_fields_and_omits_negative_prompt() -> None:
     assert message["outputFormat"] == "mp3"
 
 
+def test_seed_tts_preset_direction_and_billing_units() -> None:
+    script = "漢字𠀀AΩ， 🚀\r\n[chuckles]"
+    params = {
+        "type": "audio",
+        "modelId": "seed-tts-3-0",
+        "positivePrompt": script,
+        "numberOfMedia": 1,
+        "speaker": "multi_male_michael_v3_uranus_bigtts",
+        "language": "es-MX",
+        "instruct": "Say the last line quietly.",
+        "speechDelivery": {"speed": 0.9, "volume": 1, "pitch": -2},
+        "outputFormat": "wav",
+    }
+    assert ProjectsApi(FakeClient()).is_audio_model_id(params["modelId"])
+    take = create_job_request_message("seed-1", params, model_options("audio"))
+    frame = take["keyFrames"][0]
+    for field in ("speaker", "language", "instruct", "speechDelivery", "positivePrompt"):
+        assert frame[field] == params[field]
+    assert take["outputFormat"] == "wav"
+    assert sogni_client.count_seed_tts_characters(script) == 23
+    assert sogni_client.countSeedTtsCharacters("𠀀" * 10_000) == 20_000
+    assert sogni_client.count_seed_tts_characters("は한\u3006") == 3
+
+
+async def test_seed_tts_audio_estimate_transmits_only_positive_safe_units() -> None:
+    client = FakeClient()
+    price = dict.fromkeys(("costInToken", "costInUSD", "costInSpark", "costInSogni"), "1")
+    client.socket.get = AsyncMock(return_value={"quote": {"project": price}})
+    api = ProjectsApi(client)
+    options = dict(
+        token_type="spark",
+        model="seed-tts-3-0",
+        duration=30,
+        steps=1,
+        number_of_media=2,
+        network="fast",
+        billing_mode="tokens",
+    )
+    for value in (20_000, None, 0, -1, True, 1.5, 2**53):
+        await api.estimate_audio_cost(**options, characters=value)
+        path, query = client.socket.get.await_args.args
+        assert path == "/api/v1/job-audio/estimate/spark/seed-tts-3-0/30/1/2"
+        assert query["network"] == "fast" and query["billingMode"] == "tokens"
+        if value == 20_000:
+            assert query["characters"] == value
+        else:
+            assert "characters" not in query
+
+
 def test_speech_request_keeps_voice_controls_and_clone_reference() -> None:
     message = create_job_request_message(
         "speech-1",
