@@ -518,17 +518,35 @@ def test_seed_tts_preset_direction_and_billing_units() -> None:
         "language": "es-MX",
         "instruct": "Say the last line quietly.",
         "speechDelivery": {"speed": 0.9, "volume": 1, "pitch": -2},
+        "speechCaptions": True,
         "outputFormat": "wav",
     }
     assert ProjectsApi(FakeClient()).is_audio_model_id(params["modelId"])
     take = create_job_request_message("seed-1", params, model_options("audio"))
     frame = take["keyFrames"][0]
-    for field in ("speaker", "language", "instruct", "speechDelivery", "positivePrompt"):
+    for field in ("speaker", "language", "instruct", "speechDelivery", "speechCaptions", "positivePrompt"):
         assert frame[field] == params[field]
     assert take["outputFormat"] == "wav"
     assert sogni_client.count_seed_tts_characters(script) == 23
     assert sogni_client.countSeedTtsCharacters("𠀀" * 10_000) == 20_000
     assert sogni_client.count_seed_tts_characters("は한\u3006") == 3
+
+
+async def test_seed_tts_restored_recording_refreshes_each_caption_artifact() -> None:
+    api = ProjectsApi(FakeClient())
+    project = Project({"type": "audio", "modelId": "seed-tts-3-0", "numberOfMedia": 1}, api)
+    api._projects.append(project)
+    api._handle_job_state({"type": "jobStarted", "jobID": project.id, "imgID": "take"})
+    job = project.job("take")
+    assert job and job.has_speech_captions is None
+    await job._sync_with_rest_data({"result": {"hasSpeechCaptions": True}})
+    assert job.has_speech_captions is True
+    api.media_download_url = AsyncMock(return_value="https://cdn.example/subtitles")
+    for format, artifact in (("json", "speechCaptionsJson"), ("srt", "speechCaptionsSrt")):
+        assert await job.get_speech_captions_url(format) == "https://cdn.example/subtitles"
+        api.media_download_url.assert_awaited_with(
+            {"jobId": project.id, "id": "take", "type": "complete", "artifact": artifact}
+        )
 
 
 async def test_seed_tts_audio_estimate_transmits_only_positive_safe_units() -> None:

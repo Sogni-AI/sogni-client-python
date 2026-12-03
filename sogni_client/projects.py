@@ -1008,6 +1008,8 @@ def _video_export_fields(
     # Match the SDK receipt allowlist: valid top-level values win and missing
     # values never clear previously learned draft metadata.
     for source in (result, data):
+        if isinstance(source.get("hasSpeechCaptions"), bool):
+            fields_found["hasSpeechCaptions"] = source["hasSpeechCaptions"]
         for field in _SEEDANCE_DRAFT_FIELDS:
             value = source.get(field)
             if (
@@ -3015,6 +3017,7 @@ def create_job_request_message(
             "speaker",
             "instruct",
             "speechDelivery",
+            "speechCaptions",
             "referenceText",
         ):
             if params.get(field) is not None:
@@ -3161,6 +3164,26 @@ class Job(DataEntity):
         return self._data.get("lastFrameUrl")
 
     lastFrameUrl = last_frame_url
+
+    @property
+    def has_speech_captions(self) -> bool | None:
+        """Whether an opted-in speech recording has downloadable word timings and subtitles."""
+        return self._data.get("hasSpeechCaptions")
+
+    hasSpeechCaptions = has_speech_captions
+
+    async def get_speech_captions_url(self, format: str) -> str:
+        """Mint a fresh owner-authorized URL for this recording's SRT or timing JSON."""
+        if format not in ("srt", "json"):
+            raise ValueError("Choose srt or json")
+        return await self._api.media_download_url({
+            "jobId": self.project_id,
+            "id": self.id,
+            "type": "complete",
+            "artifact": "speechCaptionsJson" if format == "json" else "speechCaptionsSrt",
+        })
+
+    getSpeechCaptionsUrl = get_speech_captions_url
 
     @property
     def seedance_draft(self) -> bool | None:
