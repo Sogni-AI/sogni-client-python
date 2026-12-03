@@ -166,11 +166,20 @@ project = await sogni.projects.create(
     speaker="multi_male_michael_v3_uranus_bigtts", language="en",
     instruct="Watch the rough cut with a friend. Say the last line like the decision is made.",
     speech_delivery={"speed": 1.0, "volume": 1.0, "pitch": 0}, output_format="wav",
+    speech_options={"sample_rate": 48000, "trailing_silence_ms": 500}, speech_captions=True,
     token_type="spark", network="fast", billing_mode="tokens", number_of_media=1,
 )
+await project.wait_for_completion()
+take = project.jobs[0]
+if take.has_speech_captions:
+    subtitle_url = await take.get_speech_captions_url("srt")
+    word_timing_url = await take.get_speech_captions_url("json")
 ```
 
 The quote API requires duration and steps for audio projects. Seed prices the script and take count.
+To supply SSML, set `speech_options={"input_format": "ssml"}` and quote the full document in `positive_prompt`, including its tags. For plain text, set `normalize_text` to `False` to disable number and date normalization or `parse_markdown` to `True` to enable Markdown parsing.
+
+MP3 and WAV default to 24 kHz and also accept 8, 16, 22.05, 32, 44.1 and 48 kHz. Set `output_format="ogg"` for 48 kHz Opus. Compressed output accepts a `bit_rate` of 64000 or 160000 inside `speech_options`. An 8 kHz MP3 uses 64000. Trailing silence accepts 0–30,000 milliseconds. The speech voice catalog lists supported caption locales in `captionLanguages`.
 
 ## Generate speech with Qwen3-TTS
 

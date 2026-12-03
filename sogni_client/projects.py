@@ -3018,6 +3018,7 @@ def create_job_request_message(
             "instruct",
             "speechDelivery",
             "speechCaptions",
+            "speechOptions",
             "referenceText",
         ):
             if params.get(field) is not None:

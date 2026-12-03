@@ -519,12 +519,13 @@ def test_seed_tts_preset_direction_and_billing_units() -> None:
         "instruct": "Say the last line quietly.",
         "speechDelivery": {"speed": 0.9, "volume": 1, "pitch": -2},
         "speechCaptions": True,
+        "speechOptions": {"inputFormat": "ssml", "sampleRate": 44100, "trailingSilenceMs": 250},
         "outputFormat": "wav",
     }
     assert ProjectsApi(FakeClient()).is_audio_model_id(params["modelId"])
     take = create_job_request_message("seed-1", params, model_options("audio"))
     frame = take["keyFrames"][0]
-    for field in ("speaker", "language", "instruct", "speechDelivery", "speechCaptions", "positivePrompt"):
+    for field in ("speaker", "language", "instruct", "speechDelivery", "speechCaptions", "speechOptions", "positivePrompt"):
         assert frame[field] == params[field]
     assert take["outputFormat"] == "wav"
     assert sogni_client.count_seed_tts_characters(script) == 23
