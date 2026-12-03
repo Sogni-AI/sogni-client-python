@@ -3042,6 +3042,22 @@ def create_job_request_message(
                 keyframe["frames"] = upscale_frames
 
     else:
+        if params["modelId"] == "seed-audio-1-5":
+            for field in (
+                "seedAudioOperation",
+                "seedAudioDubbing",
+                "seedAudioInclude",
+                "referenceAudioUrls",
+                "referenceVideoUrls",
+                "referenceImageUrls",
+                "seedAudioQuoteId",
+                "seedAudioSampleRate",
+                "seedAudioSpeechRate",
+                "seedAudioPitchRate",
+                "seedAudioLoudnessRate",
+            ):
+                if params.get(field) is not None:
+                    keyframe[field] = params[field]
         for field in (
             "duration",
             "bpm",
@@ -3229,6 +3245,29 @@ class Job(DataEntity):
         return self._data.get("seedanceDraftFinalResolution")
 
     seedanceDraftFinalResolution = seedance_draft_final_resolution
+
+    @property
+    def seed_audio_artifacts(self) -> list[dict[str, Any]] | None:
+        """Files belonging to a Seed Audio take, including stems and subtitles."""
+        return self._data.get("seedAudioArtifacts")
+
+    seedAudioArtifacts = seed_audio_artifacts
+
+    async def get_seed_audio_artifact_url(self, artifact_id: str) -> str:
+        """Mint a fresh download for a file in this job's manifest."""
+        if not any(item.get("id") == artifact_id for item in self.seed_audio_artifacts or []):
+            raise ValueError("This job does not contain the requested Seed Audio file.")
+        return await self._api.media_download_url(
+            {
+                "jobId": self.project_id,
+                "id": self.id,
+                "type": "complete",
+                "artifact": "seedAudio",
+                "seedAudioArtifactId": artifact_id,
+            }
+        )
+
+    getSeedAudioArtifactUrl = get_seed_audio_artifact_url
 
     async def get_last_frame_url(self) -> str:
         """Refresh the signed URL for an exported final frame."""
@@ -3610,6 +3649,8 @@ class Job(DataEntity):
         )
         if layers:
             delta["layers"] = layers
+        if isinstance(data.get("result"), dict) and data["result"].get("seedAudioArtifacts"):
+            delta["seedAudioArtifacts"] = data["result"]["seedAudioArtifacts"]
         delta.update(_video_export_fields(data))
         status = _JOB_STATUS_MAP.get(data.get("status"))
         if status:
@@ -5985,6 +6026,8 @@ class ProjectsApi(EventEmitter):
                 frame.update(_video_export_fields(job))
                 if isinstance(job.get("result"), dict):
                     frame.update(_job_provenance_from_result(job["result"]) or {})
+                    if job["result"].get("seedAudioArtifacts"):
+                        frame["seedAudioArtifacts"] = job["result"]["seedAudioArtifacts"]
                     if job["result"].get("layers") is not None:
                         frame["layers"] = job["result"]["layers"]
                 await self._apply_job_result(frame)
@@ -6843,6 +6886,22 @@ class ProjectsApi(EventEmitter):
 
     estimateAudioCost = estimate_audio_cost
 
+    async def quote_seed_audio_translation(self, reference_video_url: str) -> dict[str, Any]:
+        """Quote a translation against the server's saved copy of the source video."""
+        return await self.client.socket.post(
+            "/api/v1/job-audio/quote",
+            {
+                "model": "seed-audio-1-5",
+                "seedAudioOperation": "translate",
+                "referenceVideoUrls": [reference_video_url],
+                "tokenType": "spark",
+                "numberOfMedia": 1,
+            },
+            timeout=190.0,
+        )
+
+    quoteSeedAudioTranslation = quote_seed_audio_translation
+
     async def available_loras(
         self, params: dict[str, Any] | None = None, **kwargs: Any
     ) -> dict[str, Any]:
@@ -7353,6 +7412,8 @@ class ProjectsApi(EventEmitter):
             }
             if provenance:
                 delta["provenance"] = provenance
+            if data.get("seedAudioArtifacts"):
+                delta["seedAudioArtifacts"] = data["seedAudioArtifacts"]
             if layers:
                 delta["layers"] = layers
             if isinstance(steps, (int, float)):
@@ -7375,6 +7436,8 @@ class ProjectsApi(EventEmitter):
         }
         if provenance:
             event["provenance"] = provenance
+        if data.get("seedAudioArtifacts"):
+            event["seedAudioArtifacts"] = data["seedAudioArtifacts"]
         if layers:
             event["layers"] = layers
         if isinstance(steps, (int, float)):

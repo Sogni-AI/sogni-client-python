@@ -385,7 +385,7 @@ def is_audio_model(model_id: str) -> bool:
     return (
         model_id.startswith("ace_step")
         or model_id.startswith("qwen3_tts_")
-        or model_id == "minimax_music3"
+        or model_id in {"minimax_music3", "seed-audio-1-5"}
     )
 
 
