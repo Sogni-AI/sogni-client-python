@@ -13,7 +13,7 @@
       "executionMode": "direct",
       "hostedToolName": "generate_image",
       "sdkToolName": "generate_image",
-      "hostedSchemaSha256": "6ced49e633292c352917724c778d5a2807cbba52a02004eb4e652a59511fe5b8",
+      "hostedSchemaSha256": "4b0e31511ce8ff89c6d32fe3c82c071b35ce215e9cb1722fc56db8b9ba6202fa",
       "hostedRequired": [
         "prompt"
       ],
@@ -38,6 +38,7 @@
         "gptImageQuality",
         "gptImageBackground",
         "gptImageOutputCompression",
+        "transparentBackground",
         "outputFormat",
         "aspectRatio"
       ],

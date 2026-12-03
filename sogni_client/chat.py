@@ -23,6 +23,7 @@ import httpx
 from .attribution import workload_attribution_to_wire_fields
 from .errors import ApiError, ChatJobError, extract_chat_job_error_fields
 from .events import EventEmitter
+from .ming_layers import MING_LAYER_MODEL_ID
 from .projects import HAPPYHORSE_RETIRED_MESSAGE, ProjectsApi
 from .transport import SWITCH_CONNECTION, ApiClient
 from .utils import (
@@ -54,6 +55,7 @@ HOSTED_TOOL_NAMES = (
     "image_to_3d",
     "remove_background",
     "segment_image",
+    "decompose_image",
     "generate_image",
     "generate_video",
     "generate_music",
@@ -125,6 +127,7 @@ class _SogniTools:
         "imageTo3d": "image_to_3d",
         "removeBackground": "remove_background",
         "segmentImage": "segment_image",
+        "decomposeImage": "decompose_image",
         "generateImage": "generate_image",
         "editImage": "edit_image",
         "generateVideo": "generate_video",
@@ -162,7 +165,7 @@ class _SogniTools:
 
     @property
     def all(self) -> list[dict[str, Any]]:
-        return [_tool_definition(name) for name in HOSTED_TOOL_NAMES]
+        return [_tool_definition(name) for name in HOSTED_TOOL_NAMES if name != "decompose_image"]
 
 
 SogniTools = _SogniTools()
@@ -788,6 +791,7 @@ class ChatToolsApi:
         "gpt-image2.5": "gpt-image-2.5-flare",
         "sunburst": "gpt-image-2.5-sunburst",
         "flare": "gpt-image-2.5-flare",
+        "ming-image-design-layer": MING_LAYER_MODEL_ID,
         "z-turbo": "z_image_turbo_bf16",
         "krea2-turbo": "krea2_turbo_fp8_scaled",
         "krea-2-turbo": "krea2_turbo_fp8_scaled",
@@ -963,6 +967,8 @@ class ChatToolsApi:
         if not isinstance(requested, str) or not requested.strip():
             return None
         key = cls._selector_key(requested)
+        if name == "decompose_image":
+            return MING_LAYER_MODEL_ID if key == "ming-image-design-layer" else requested
         if video_tool and key.startswith("happyhorse"):
             raise ValueError(HAPPYHORSE_RETIRED_MESSAGE)
         selectors = (
@@ -1007,6 +1013,10 @@ class ChatToolsApi:
         args = parse_tool_call_arguments(tool_call)
         try:
             requested = self._resolve_model(name, args)
+            if name == "generate_image" and requested == MING_LAYER_MODEL_ID:
+                raise ValueError(
+                    "Use decompose_image with a source image for Ming Image 0.2 Design-Layer"
+                )
             models = await self.projects.wait_for_models(10)
             media = (
                 "audio"
@@ -1021,6 +1031,12 @@ class ChatToolsApi:
                 and (is_minimax_h3_prism_model(requested))
             )
             candidates = [model for model in models if model.get("media", "image") == media]
+            if media == "image" and any(m.get("id") == MING_LAYER_MODEL_ID for m in candidates):
+                candidates = [m for m in candidates if m.get("id") != MING_LAYER_MODEL_ID]
+                if not candidates:
+                    raise RuntimeError(
+                        "No compatible image models currently available on the network"
+                    )
             music_order = self.MUSIC_MODEL_IDS
             if name == "generate_music":
                 # A model-less track longer than Music 3's 300 s ceiling goes to

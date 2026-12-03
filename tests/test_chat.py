@@ -186,8 +186,10 @@ def tool_call(
 def test_sogni_tools_expose_all_canonical_names_and_helpers() -> None:
     definitions = SogniTools.all
 
-    assert len(definitions) == len(HOSTED_TOOL_NAMES) == 30
-    assert {item["function"]["name"] for item in definitions} == set(HOSTED_TOOL_NAMES)
+    assert len(definitions) == 30
+    assert {item["function"]["name"] for item in definitions} == set(HOSTED_TOOL_NAMES) - {
+        "decompose_image"
+    }
     assert SogniTools.generateImage["function"]["name"] == "generate_image"
     assert SogniTools.upscaleImage["function"]["name"] == "upscale_image"
     assert SogniTools.upscaleVideo["function"]["name"] == "upscale_video"

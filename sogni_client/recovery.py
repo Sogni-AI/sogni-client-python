@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from .ming_layers import MING_LAYER_MODEL_ID
 from .utils import b64_json_decode
 
 #: ``originalCode`` of the error the SDK assigns when a remembered project is
@@ -128,6 +129,9 @@ def project_params_from_recovered_project(project: Mapping[str, Any]) -> dict[st
         "numberOfMedia": number_of_media,
         "positivePrompt": positive_prompt if isinstance(positive_prompt, str) else "",
     }
+
+    if base["modelId"] == MING_LAYER_MODEL_ID and "mingLayers" in request:
+        base["mingLayers"] = request["mingLayers"]
 
     for source, target in (("negativePrompt", "negativePrompt"), ("stylePrompt", "stylePrompt")):
         value = key_frame.get(source)

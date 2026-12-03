@@ -56,6 +56,13 @@ from .errors import (
 )
 from .events import DataEntity, EventEmitter
 from .media_encryption import DecryptedMediaReader, MediaEncryptionApi
+from .ming_layers import (
+    MING_LAYER_MODEL_ID,
+    MingLayerOptions,
+    MingLayerPart,
+    MingLayerPlanRequest,
+    MingLayerSet,
+)
 from .personal_loras import PersonalLoras
 from .projects import (
     VIDEO_WORKFLOW_ASSETS,
@@ -143,7 +150,7 @@ from .worlds import (
     is_world_build_terminal,
 )
 
-__version__ = "5.94.0"
+__version__ = "5.95.1"
 
 __all__ = [
     "ACCOUNT_RESTORABLE_ERROR_CODE",
@@ -151,6 +158,11 @@ __all__ = [
     "BIREFNET_BACKGROUND_REMOVAL_MODEL_ID",
     "FLASHVSR_VIDEO_UPSCALE_MODEL_ID",
     "CREATIVE_WORKFLOW_WAITING_REASONS",
+    "MING_LAYER_MODEL_ID",
+    "MingLayerOptions",
+    "MingLayerPart",
+    "MingLayerPlanRequest",
+    "MingLayerSet",
     "MINIMAX_H3_FASTH3_A2V_MODEL_ID",
     "MINIMAX_H3_FASTH3_FLFA2V_MODEL_ID",
     "MINIMAX_H3_FASTH3_IA2V_MODEL_ID",

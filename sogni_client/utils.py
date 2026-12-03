@@ -149,9 +149,42 @@ def drop_none(value: Any) -> Any:
     return value
 
 
+_JS_MAX_SAFE_INTEGER = 9007199254740991
+
+
+def _is_finite_number(value: Any) -> bool:
+    """JavaScript ``typeof value === 'number' && Number.isFinite(value)``.
+
+    Booleans are excluded because ``bool`` subclasses ``int`` in Python while
+    ``typeof true`` is ``'boolean'`` in JavaScript.
+    """
+
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _is_safe_integer(value: Any) -> bool:
+    """JavaScript ``Number.isSafeInteger``."""
+
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and abs(value) <= _JS_MAX_SAFE_INTEGER
+        and (isinstance(value, int) or value.is_integer())
+    )
+
+
+def json_utf8(data: Any) -> bytes:
+    """Compact UTF-8 JSON, including JSON.stringify's escaping of lone surrogates."""
+    text = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
+    try:
+        return text.encode("utf-8")
+    except UnicodeEncodeError:
+        text = text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
+        return text.encode("utf-8", "backslashreplace")
+
+
 def b64_json_encode(data: Any) -> str:
-    raw = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode()
-    return base64.b64encode(raw).decode()
+    return base64.b64encode(json_utf8(data)).decode()
 
 
 def b64_json_decode(data: str) -> Any:

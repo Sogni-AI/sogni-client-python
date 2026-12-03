@@ -14,14 +14,17 @@ import time
 import weakref
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 from urllib.parse import quote
 
+from . import ming_layers
 from .assets import ReusableUploads
 from .attribution import workload_attribution_to_wire_fields
 from .auth import ACCOUNT_CHANGED_MESSAGE, RequestSessionError, request_session_ended
 from .errors import MEDIA_ENCRYPTION_ERROR_CODES, ApiError, MediaEncryptionError, ProjectError
 from .events import DataEntity, EventEmitter
+from .ming_layers import MING_LAYER_MODEL_ID, MingLayerPlanRequest, MingLayerSet
 from .minimax_h3_control import (
     control_uploads,
     is_minimax_h3_control_model,
@@ -61,6 +64,8 @@ from .utils import (
     SEEDREAM_5_5_MODEL_ID,
     SEEDREAM_5_5_UNCENSORED_MODEL_ID,
     SEEDREAM_5_PRO_MODEL_ID,
+    _is_finite_number,
+    _is_safe_integer,
     as_result_media_kind,
     calculate_video_frames,
     detect_content_type,
@@ -1876,7 +1881,6 @@ _PIXAL3D_DEFAULT_TEMPLATE_VARIANT = "i23d-birefnet"
 _PIXAL3D_TEMPLATE_VARIANTS = (_PIXAL3D_DEFAULT_TEMPLATE_VARIANT,)
 _SHA256_HEX_PATTERN = re.compile(r"^[a-f0-9]{64}$", re.IGNORECASE)
 _SAM_VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,79}$")
-_JS_MAX_SAFE_INTEGER = 9007199254740991
 _JOB_PROVENANCE_HASH_FIELDS = (
     "sha256",
     "sourceImageSha256",
@@ -2010,26 +2014,6 @@ class Sam3VideoPrompt(Sam3VideoSelection, total=False):
     combine: Literal["union"]
     frames: list[Sam3VideoFramePrompt]
     memory: Literal["chunk", "anchor"]
-
-
-def _is_finite_number(value: Any) -> bool:
-    """JavaScript ``typeof value === 'number' && Number.isFinite(value)``.
-
-    Booleans are excluded because ``bool`` subclasses ``int`` in Python while
-    ``typeof true`` is ``'boolean'`` in JavaScript.
-    """
-
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def _is_safe_integer(value: Any) -> bool:
-    """JavaScript ``Number.isSafeInteger``."""
-
-    if not _is_finite_number(value):
-        return False
-    if isinstance(value, float) and not value.is_integer():
-        return False
-    return abs(value) <= _JS_MAX_SAFE_INTEGER
 
 
 def _is_unit_interval(value: Any) -> bool:
@@ -2487,6 +2471,9 @@ def create_job_request_message(
         raise _api_error(
             f"Invalid model type. Model does not support {project_type} generation. Please use a different model."
         )
+    is_ming_layer = params["modelId"] == MING_LAYER_MODEL_ID
+    if is_ming_layer and "mingLayers" in params:
+        ming_layers.validate_options(params["mingLayers"], options.get("mingLayerCounts"))
     template = _template()
     world_generation_receipt = _normalize_world_generation_receipt(
         params.get("worldGenerationReceipt")
@@ -2555,6 +2542,40 @@ def create_job_request_message(
             raise _api_error(
                 "MOSS-Image SFT generates from text and does not accept guide or reference images."
             )
+        if is_ming_layer:
+            ming_layers.validate_recipe(params)
+            source = params.get("startingImage")
+            if (
+                not (
+                    source is True
+                    or (isinstance(source, (bytes, bytearray, memoryview)) and len(source))
+                )
+                or _js_length(params.get("contextImages"))
+                or any(
+                    _js_truthy(params.get(k))
+                    for k in ("controlNet", "gptImageMask", "gptImageMaskUrl")
+                )
+            ):
+                raise ValueError("Ming Image 0.2 Design-Layer requires exactly one starting image")
+            if params.get("negativePrompt") or params.get("loras") or params.get("loraStrengths"):
+                raise ValueError(
+                    "Ming Image 0.2 Design-Layer does not support negative prompts or LoRAs"
+                )
+            if params.get("transparentBackground") is True:
+                raise ValueError(
+                    "Transparent background is only available for Ming Image 0.2 Design"
+                )
+            keyframe.update(
+                steps=12,
+                guidanceScale=2,
+                comfySampler="euler",
+                comfyScheduler="simple",
+                seed=42 if params.get("seed") is None else params["seed"],
+                hasStartingImage=True,
+                strengthIsEnabled=False,
+            )
+            keyframe.pop("negativePrompt", None)
+            keyframe.pop("strength", None)
         contexts = params.get("contextImages") or []
         for index in range(1, 17):
             keyframe[f"hasContextImage{index}"] = (
@@ -2577,11 +2598,14 @@ def create_job_request_message(
                 "minimax_music3",
             )
         )
-        if comfy:
-            keyframe["comfySampler"] = _validate_option(params.get("sampler"), options, "sampler")
-            keyframe["comfyScheduler"] = _validate_option(
-                params.get("scheduler"), options, "scheduler"
-            )
+        if comfy or is_ming_layer:
+            if not is_ming_layer:
+                keyframe["comfySampler"] = _validate_option(
+                    params.get("sampler"), options, "sampler"
+                )
+                keyframe["comfyScheduler"] = _validate_option(
+                    params.get("scheduler"), options, "scheduler"
+                )
             keyframe["vae"] = (
                 _validate_option(params.get("vae"), options, "vae") if "vae" in options else None
             )
@@ -2590,7 +2614,7 @@ def create_job_request_message(
             keyframe["timeStepSpacing"] = _validate_option(
                 params.get("scheduler"), options, "scheduler"
             )
-        if params.get("startingImage"):
+        if params.get("startingImage") and not is_ming_layer:
             keyframe.update(
                 {
                     "hasStartingImage": True,
@@ -3070,7 +3094,9 @@ def create_job_request_message(
             # No utility workflow has intermediate images to preview:
             # segmentation returns one mask and Pixal3D a 3D reconstruction.
             "previews": 0
-            if is_segmentation_model(params["modelId"]) or is_pixal3d_model(params["modelId"])
+            if is_ming_layer
+            or is_segmentation_model(params["modelId"])
+            or is_pixal3d_model(params["modelId"])
             else params.get("numberOfPreviews", 0)
             if project_type == "image"
             else 0,
@@ -3096,6 +3122,8 @@ def create_job_request_message(
             **workload_attribution_to_wire_fields(params.get("attribution")),
         }
     )
+    if is_ming_layer and "mingLayers" in params:
+        template["mingLayers"] = copy.deepcopy(params["mingLayers"])
     if params.get("network"):
         template["network"] = params["network"]
     if params.get("retainFailureMessage") is True:
@@ -3265,12 +3293,21 @@ class Job(DataEntity):
 
         return self._data.get("layers")
 
-    async def get_layer_url(self, z_index: int) -> str:
-        """Mint a fresh, ownership-checked PNG URL for an extracted layer, by its
-        ``zIndex`` (1-99) in ``job.layers``."""
+    @property
+    def layer_set(self) -> MingLayerSet | None:
+        """Composite canvas and front-to-back editable PNGs for a completed Ming job."""
+        return self._data.get("layerSet") if self.has_result_media else None
 
+    layerSet = layer_set
+
+    async def get_layer_url(self, z_index: int) -> str:
+        """Mint a fresh PNG URL by zIndex from a Ming layer set or a Seedream layer list."""
+        if self.layer_set:
+            layers = self.layer_set["layers"] if _is_safe_integer(z_index) else []
+        else:
+            layers = self.layers or []
         if self.status != "completed" or not any(
-            layer.get("zIndex") == z_index for layer in self.layers or []
+            layer.get("zIndex") == z_index for layer in layers
         ):
             raise RuntimeError("Layer is not available")
         return await self._api.download_url(
@@ -3605,11 +3642,15 @@ class Job(DataEntity):
             delta["nsfwSources"] = list(data.get("nsfwSources") or [])
         if data.get("result"):
             delta["provenance"] = data["result"]
-        layers = _image_layers_from_result(
-            data["result"].get("layers") if isinstance(data.get("result"), dict) else None
-        )
-        if layers:
-            delta["layers"] = layers
+        model_id = self._project.params.get("modelId")
+        if model_id == MING_LAYER_MODEL_ID:
+            if layer_set := ming_layers.layer_set_from_raw_job(model_id, data):
+                delta["layerSet"] = layer_set
+            elif data.get("reason") == "artistCanceled":
+                delta["layerSet"] = None
+        elif isinstance(data.get("result"), dict):
+            if layers := _image_layers_from_result(data["result"].get("layers")):
+                delta["layers"] = layers
         delta.update(_video_export_fields(data))
         status = _JOB_STATUS_MAP.get(data.get("status"))
         if status:
@@ -4231,6 +4272,7 @@ class Project(DataEntity):
         for raw in jobs_by_id.values():
             raw_status = _JOB_STATUS_MAP.get(raw.get("status"), "pending")
             worker = raw.get("worker") if isinstance(raw.get("worker"), dict) else {}
+            layer_set = ming_layers.layer_set_from_raw_job(self.params.get("modelId"), raw)
             job = self._add_job(
                 {
                     "id": raw.get("imgID") or new_id(),
@@ -4245,6 +4287,7 @@ class Project(DataEntity):
                     "nsfwSources": list(raw.get("nsfwSources") or []),
                     "resultUrl": _raw_result_url(raw),
                     **_video_export_fields(raw),
+                    **({"layerSet": layer_set} if layer_set else {}),
                     "provenance": raw.get("result"),
                 }
             )
@@ -4586,6 +4629,8 @@ class ProjectsApi(EventEmitter):
         if model_id:
             if is_model_artifact_model(model_id):
                 return "model"
+            if model_id == MING_LAYER_MODEL_ID:
+                return "image"
             catalog = self._catalog_media_kind(model_id)
             if catalog:
                 return catalog
@@ -4699,6 +4744,18 @@ class ProjectsApi(EventEmitter):
         for required in ("type", "modelId", "positivePrompt", "numberOfMedia"):
             if required not in data:
                 raise ValueError(f"{required} is required")
+        if data["type"] == "image" and data["modelId"] == MING_LAYER_MODEL_ID:
+            data["numberOfPreviews"] = 0
+            if data.get("steps") is None:
+                data["steps"] = 12
+            source = data.get("startingImage")
+            if isinstance(source, (str, Path)) or callable(getattr(source, "read", None)):
+                try:
+                    data["startingImage"] = read_media(source)
+                except (OSError, ValueError) as exc:
+                    raise ValueError(
+                        "Ming Image 0.2 Design-Layer requires exactly one starting image"
+                    ) from exc
         if data.get("type") == "video":
             _reject_retired_output_scale(data)
         # Segmentation is a one-source/one-mask utility workflow, SAM 3 and
@@ -5239,6 +5296,14 @@ class ProjectsApi(EventEmitter):
                             )
                             entry["urlUnavailable"] = "downloadUrlFailed"
                         assert_session()
+            if (
+                model_id == MING_LAYER_MODEL_ID
+                and status == "completed"
+                and entry.get("urlUnavailable") != "sensitiveContent"
+                and isinstance(job.get("result"), dict)
+            ):
+                if layer_set := ming_layers.layer_set_from_result(job["result"].get("layerSet")):
+                    entry["layerSet"] = layer_set
             jobs.append(entry)
         result: dict[str, Any] = {
             "id": snapshot.get("id"),
@@ -5985,6 +6050,8 @@ class ProjectsApi(EventEmitter):
                 frame.update(_video_export_fields(job))
                 if isinstance(job.get("result"), dict):
                     frame.update(_job_provenance_from_result(job["result"]) or {})
+                    if project.params.get("modelId") == MING_LAYER_MODEL_ID:
+                        frame["layerSet"] = job["result"].get("layerSet")
                     if job["result"].get("layers") is not None:
                         frame["layers"] = job["result"]["layers"]
                 await self._apply_job_result(frame)
@@ -6512,6 +6579,8 @@ class ProjectsApi(EventEmitter):
             options["requiresReferenceAudio"] = True
         if tier.get("composerMode"):
             options["composerMode"] = {"default": tier["composerMode"]["default"]}
+        if model_id == MING_LAYER_MODEL_ID and tier.get("type") == "image":
+            options.update(ming_layers.catalog_options(tier))
         if tier.get("maxPixels") is not None:
             options["maxPixels"] = tier["maxPixels"]
         return options
@@ -6593,13 +6662,43 @@ class ProjectsApi(EventEmitter):
             cost["monthlyFairUsePct"] = monthly["pct"]
         return cost
 
+    async def plan_layers(
+        self, params: MingLayerPlanRequest | None = None, **kwargs: Any
+    ) -> dict[str, Any]:
+        """Plan ordered editable parts from a source image URL or data URI."""
+        body = normalize_params(params, **kwargs)
+        if "sourceImageUrl" in body:
+            body["source_image_url"] = body.pop("sourceImageUrl")
+        return await self.client.rest.post("/v1/image/planLayers", body)
+
+    planLayers = plan_layers
+
     async def estimate_cost(
         self, params: dict[str, Any] | None = None, **kwargs: Any
     ) -> dict[str, Any]:
         data = normalize_params(params, **kwargs)
         network = data.get("network", "fast")
         model = data["model"]
-        await self.get_model_options(model)
+        is_ming_layer = model == MING_LAYER_MODEL_ID
+        if is_ming_layer:
+            recipe = {
+                key: data[key]
+                for key in ("outputFormat", "guidance", "sampler", "startingImageStrength")
+                if key in data
+            }
+            if "stepCount" in data:
+                recipe["steps"] = data["stepCount"]
+            recipe["numberOfMedia"] = data.get("imageCount")
+            ming_layers.validate_recipe(recipe)
+            if _js_truthy(data.get("contextImages")) or _js_truthy(data.get("cnEnabled")):
+                raise ValueError("Ming Image 0.2 Design-Layer requires exactly one startingImage")
+            data.update(stepCount=12, previewCount=0)
+            if not (data.get("width") and data.get("height")):
+                data.update(width=0, height=0)
+        model_options = await self.get_model_options(model)
+        if is_ming_layer and "mingLayers" in data:
+            data["mingLayers"] = _nested_params(data["mingLayers"])
+            ming_layers.validate_options(data["mingLayers"], model_options.get("mingLayerCounts"))
         if data.get("outputFormat") == "gif" and (
             not data.get("sizePreset")
             or data.get("sizePreset") == "custom"
@@ -6627,7 +6726,10 @@ class ProjectsApi(EventEmitter):
         else:
             path.extend([data.get("width", 0), data.get("height", 0)])
         version = 2
-        if data.get("sampler") or "contextImages" in data:
+        if is_ming_layer:
+            version = 3
+            path.extend([2, "euler", 0])
+        elif data.get("sampler") or "contextImages" in data:
             version = 3
             path.extend(
                 [data.get("guidance", 0), data.get("sampler", "_"), data.get("contextImages", 0)]
@@ -6643,6 +6745,9 @@ class ProjectsApi(EventEmitter):
             )
             if data.get(key)
         }
+        if is_ming_layer and "mingLayers" in data:
+            pricing = ming_layers.pricing_inputs(data["mingLayers"])
+            query = {"mingLayers": json.dumps(pricing, separators=(",", ":")), **query}
         # Seedream layer decomposition is quoted at the most it can return; its
         # charge settles to the images actually returned. The background and
         # text recognition do not change the price and are not sent.
@@ -7296,12 +7401,23 @@ class ProjectsApi(EventEmitter):
         canceled = bool(data.get("userCanceled"))
         # Withheld media has nothing to mint. Labelled-but-delivered media does.
         withheld = nsfw and not detected
+        is_ming_layer = project is not None and project.params.get("modelId") == MING_LAYER_MODEL_ID
+        layer_set = None
+        if (project is None or is_ming_layer) and not withheld and not canceled:
+            raw = data.get("layerSet")
+            if raw is None and isinstance(data.get("result"), dict):
+                raw = data["result"].get("layerSet")
+            layer_set = ming_layers.layer_set_from_result(raw)
         if not url and not withheld and not canceled:
             evidence = result_media_evidence(data)
-            kind = self._result_media_kind(
-                model_id=project.params.get("modelId") if project is not None else None,
-                project_type=project.type if project is not None else None,
-                result=evidence,
+            kind = (
+                "image"
+                if layer_set
+                else self._result_media_kind(
+                    model_id=project.params.get("modelId") if project is not None else None,
+                    project_type=project.type if project is not None else None,
+                    result=evidence,
+                )
             )
             if kind is None:
                 # A result for a project this client does not track (another
@@ -7338,7 +7454,9 @@ class ProjectsApi(EventEmitter):
         with contextlib.suppress(KeyError, TypeError, ValueError):
             seed = int(data["lastSeed"])
         provenance = _job_provenance_from_result(data)
-        layers = _image_layers_from_result(data.get("layers"))
+        layers = (
+            None if is_ming_layer or layer_set else _image_layers_from_result(data.get("layers"))
+        )
         export = _video_export_fields(data)
         if job is not None:
             delta: dict[str, Any] = {
@@ -7353,6 +7471,8 @@ class ProjectsApi(EventEmitter):
             }
             if provenance:
                 delta["provenance"] = provenance
+            if layer_set:
+                delta["layerSet"] = layer_set
             if layers:
                 delta["layers"] = layers
             if isinstance(steps, (int, float)):
@@ -7375,6 +7495,8 @@ class ProjectsApi(EventEmitter):
         }
         if provenance:
             event["provenance"] = provenance
+        if layer_set:
+            event["layerSet"] = layer_set
         if layers:
             event["layers"] = layers
         if isinstance(steps, (int, float)):
