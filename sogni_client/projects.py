@@ -6891,12 +6891,19 @@ class ProjectsApi(EventEmitter):
         self, reference_video_url: str, model_id: str = "seed-audio-1-5"
     ) -> dict[str, Any]:
         """Quote a translation against the server's saved copy of the source video."""
+        return await self.quote_seed_audio(
+            {"seedAudioOperation": "translate", "referenceVideoUrls": [reference_video_url]}, model_id
+        )
+
+    async def quote_seed_audio(
+        self, inputs: dict[str, Any], model_id: str = "seed-audio-1-5"
+    ) -> dict[str, Any]:
+        """Reserve the requested maximum billed seconds for a scene, recast, or separation."""
         return await self.client.socket.post(
             "/api/v1/job-audio/quote",
             {
+                **inputs,
                 "model": model_id,
-                "seedAudioOperation": "translate",
-                "referenceVideoUrls": [reference_video_url],
                 "tokenType": "spark",
                 "numberOfMedia": 1,
             },
@@ -6904,6 +6911,7 @@ class ProjectsApi(EventEmitter):
         )
 
     quoteSeedAudioTranslation = quote_seed_audio_translation
+    quoteSeedAudio = quote_seed_audio
 
     async def available_loras(
         self, params: dict[str, Any] | None = None, **kwargs: Any
