@@ -43,6 +43,7 @@ from .recovery import (
 )
 from .transport import ApiClient, WebSocketClient
 from .utils import (
+    SEED_AUDIO_MODELS,
     BIREFNET_BACKGROUND_REMOVAL_MODEL_ID,
     MINIMAX_H3_BASE_FRAMES,
     MINIMAX_H3_DIMENSION_STEP,
@@ -3042,7 +3043,7 @@ def create_job_request_message(
                 keyframe["frames"] = upscale_frames
 
     else:
-        if params["modelId"] == "seed-audio-1-5":
+        if params["modelId"] in SEED_AUDIO_MODELS:
             for field in (
                 "seedAudioOperation",
                 "seedAudioDubbing",
@@ -6886,12 +6887,14 @@ class ProjectsApi(EventEmitter):
 
     estimateAudioCost = estimate_audio_cost
 
-    async def quote_seed_audio_translation(self, reference_video_url: str) -> dict[str, Any]:
+    async def quote_seed_audio_translation(
+        self, reference_video_url: str, model_id: str = "seed-audio-1-5"
+    ) -> dict[str, Any]:
         """Quote a translation against the server's saved copy of the source video."""
         return await self.client.socket.post(
             "/api/v1/job-audio/quote",
             {
-                "model": "seed-audio-1-5",
+                "model": model_id,
                 "seedAudioOperation": "translate",
                 "referenceVideoUrls": [reference_video_url],
                 "tokenType": "spark",

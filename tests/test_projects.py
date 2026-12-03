@@ -508,15 +508,16 @@ def test_audio_request_keeps_audio_fields_and_omits_negative_prompt() -> None:
 
 
 @pytest.mark.asyncio
-async def test_seed_audio_quote_request_and_completed_artifact() -> None:
+@pytest.mark.parametrize("edition", [None, "seed-audio-1-5-uncensored"])
+async def test_seed_audio_quote_request_and_completed_artifact(edition: str | None) -> None:
     api = ProjectsApi(FakeClient())
     source = "https://example.com/scene.mp4"
     api.client.socket.post = AsyncMock(return_value={"quoteId": "pinned"})
-    quote = await api.quote_seed_audio_translation(source)
+    quote = await api.quote_seed_audio_translation(source, edition) if edition else await api.quote_seed_audio_translation(source)
     api.client.socket.post.assert_awaited_once_with(
         "/api/v1/job-audio/quote",
         {
-            "model": "seed-audio-1-5",
+            "model": edition or "seed-audio-1-5",
             "seedAudioOperation": "translate",
             "referenceVideoUrls": [source],
             "tokenType": "spark",
@@ -526,7 +527,7 @@ async def test_seed_audio_quote_request_and_completed_artifact() -> None:
     )
     params = {
         "type": "audio",
-        "modelId": "seed-audio-1-5",
+        "modelId": edition or "seed-audio-1-5",
         "positivePrompt": "",
         "seedAudioOperation": "translate",
         "seedAudioQuoteId": quote["quoteId"],
