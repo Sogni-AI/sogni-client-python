@@ -181,6 +181,10 @@ To supply SSML, set `speech_options={"input_format": "ssml"}` and quote the full
 
 MP3 and WAV default to 24 kHz and also accept 8, 16, 22.05, 32, 44.1 and 48 kHz. Set `output_format="ogg"` for 48 kHz Opus. Compressed output accepts a `bit_rate` of 64000 or 160000 inside `speech_options`. An 8 kHz MP3 uses 64000. Trailing silence accepts 0–30,000 milliseconds. The speech voice catalog lists supported caption locales in `captionLanguages`.
 
+Manage your private library with `sogni.projects.seed_speech`. Call `voices()` for recording language IDs, then `enroll(str(uuid4()), name=..., audio=recording_bytes, format="wav", language=1, rights_confirmed=True)` with your own 10–60 second recording. Use `voice(id)` to refresh its status and preview, `rename(id, name)` to rename it or `remove(id)` to remove it from your Sogni library.
+
+For first use, quote one take with `activate_voice=True` and submit `speech_options={"private_voice_id": id, "activate_voice": True}`. Omit `speaker`. Later takes with an active voice omit the activation option. Read `dictionary()`, edit its rules with `save_dictionary(["omg/oh my god"], revision)`, and pass the returned revision as `dictionary_revision` inside `speech_options`. Set `stream_playback=True` inside the same options and subscribe to `projects.on("speechAudio", callback)` to receive base64 signed 16-bit mono PCM chunks for the take. The ordinary completed file retains its selected encoding.
+
 ## Generate speech with Qwen3-TTS
 
 Qwen3-TTS exposes three audio model IDs: studio voices, voice cloning, and

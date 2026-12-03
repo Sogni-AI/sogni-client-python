@@ -33,6 +33,7 @@ from .pay_as_you_go import (
     normalize_pay_as_you_go_switch_result,
 )
 from .personal_loras import PersonalLoras
+from .seed_speech import SeedSpeech
 from .queue_state import normalize_job_waiting_reasons, normalize_waiting_reason
 from .recovery import (
     PROJECT_LOST_ERROR,
@@ -3059,11 +3060,13 @@ def create_job_request_message(
             "instruct",
             "speechDelivery",
             "speechCaptions",
-            "speechOptions",
             "referenceText",
         ):
             if params.get(field) is not None:
                 keyframe[field] = params[field]
+        if params.get("speechOptions") is not None:
+            options = params["speechOptions"]
+            keyframe["speechOptions"] = normalize_params(options) if isinstance(options, dict) else options
         if params.get("referenceAudio"):
             keyframe["hasReferenceAudio"] = True
         keyframe["comfySampler"] = _validate_option(params.get("sampler"), options, "sampler")
@@ -4380,6 +4383,7 @@ class ProjectsApi(EventEmitter):
         self._lora_catalog_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._assets: ReusableUploads | None = None
         self._personal_loras: PersonalLoras | None = None
+        self._seed_speech: SeedSpeech | None = None
         self._transport_disconnected = False
         self._connected_at = 0.0
         self._authenticated_timer: asyncio.TimerHandle | None = None
@@ -4445,6 +4449,7 @@ class ProjectsApi(EventEmitter):
         socket.on("jobState", self._handle_job_state)
         socket.on("projectQueue", self._handle_project_queue)
         socket.on("jobProgress", self._handle_job_progress)
+        socket.on("speechAudio", lambda data: self.emit("speechAudio", data))
         socket.on("jobETA", self._handle_job_eta)
         socket.on("jobResult", self._handle_job_result)
         socket.on("jobError", self._handle_job_error)
@@ -4513,6 +4518,12 @@ class ProjectsApi(EventEmitter):
         self._sync_lock = asyncio.Lock()
         self._assets = None
         self._set_available_models([])
+
+    @property
+    def seed_speech(self) -> SeedSpeech:
+        if self._seed_speech is None:
+            self._seed_speech = SeedSpeech(self.client.rest)
+        return self._seed_speech
 
     @property
     def personal_loras(self) -> PersonalLoras:
@@ -6849,6 +6860,7 @@ class ProjectsApi(EventEmitter):
         response = await self.client.socket.get(
             "/api/v1/job-audio/estimate/" + "/".join(quote(str(item), safe="") for item in path),
             {
+                **({"activateVoice": "true"} if data.get("activateVoice") is True else {}),
                 **(
                     {"characters": int(characters)}
                     if _is_safe_integer(characters) and characters > 0
