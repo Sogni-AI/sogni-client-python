@@ -21,6 +21,8 @@ from .transport import ApiClient
 from .workflows import CreativeWorkflowsApi
 from .worlds import WorldsApi
 
+_UNSET: Any = object()
+
 
 class SogniClient:
     """Async entry point for the Sogni Supernet.
@@ -32,13 +34,23 @@ class SogniClient:
             urls = await project.wait_for_completion()
     """
 
-    def __init__(self, api_client: ApiClient, *, testnet: bool = False) -> None:
+    def __init__(
+        self,
+        api_client: ApiClient,
+        *,
+        testnet: bool = False,
+        saved_uploads: bool = True,
+    ) -> None:
         self.api_client = api_client
         self.apiClient = api_client
         self.account = AccountApi(api_client, testnet=testnet)
         self.media_encryption = MediaEncryptionApi(api_client)
         self.mediaEncryption = self.media_encryption
-        self.projects = ProjectsApi(api_client, media_encryption=self.media_encryption)
+        self.projects = ProjectsApi(
+            api_client,
+            media_encryption=self.media_encryption,
+            saved_uploads=saved_uploads,
+        )
         self.projects._set_account_address_resolver(self._account_address)
         self.stats = StatsApi(api_client)
         self.chat = ChatApi(api_client, self.projects)
@@ -65,6 +77,7 @@ class SogniClient:
         socket_event_subscriptions: dict[str, bool] | None = None,
         disable_socket: bool = False,
         testnet: bool = False,
+        saved_uploads: bool | None = _UNSET,
         http_client: httpx.AsyncClient | None = None,
         socket_http_client: httpx.AsyncClient | None = None,
         websocket_factory: Callable[..., Any] | None = None,
@@ -109,6 +122,16 @@ class SogniClient:
         )
         disable_socket = bool(pick(disable_socket, "disable_socket", "disableSocket"))
         testnet = bool(pick(testnet, "testnet"))
+        if saved_uploads is not _UNSET:
+            requested_saved_uploads = saved_uploads
+        else:
+            requested_saved_uploads = pick(None, "saved_uploads", "savedUploads")
+        if requested_saved_uploads is None:
+            resolved_saved_uploads = True
+        elif isinstance(requested_saved_uploads, bool):
+            resolved_saved_uploads = requested_saved_uploads
+        else:
+            raise ValueError("saved_uploads must be a boolean")
         requested_media_encryption = pick(None, "media_encryption", "mediaEncryption")
         media_encryption = "auto" if requested_media_encryption == "auto" else None
         if requested_media_encryption is not None and media_encryption is None:
@@ -153,7 +176,7 @@ class SogniClient:
         if websocket_factory is not None:
             transport_kwargs["websocket_factory"] = websocket_factory
         api_client = ApiClient(**transport_kwargs)
-        client = cls(api_client, testnet=testnet)
+        client = cls(api_client, testnet=testnet, saved_uploads=resolved_saved_uploads)
         if api_key:
             auth = api_client.auth
             if not isinstance(auth, ApiKeyAuthManager):  # pragma: no cover - guarded above
