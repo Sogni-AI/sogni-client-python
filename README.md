@@ -894,6 +894,8 @@ Seedance 2.5 Flash uses `seedance-2-5-flash` (hosted selector `seedance2-5-flash
 
 ## Seedance 2.5 Uncensored and Seedance 2.0 Mini Uncensored
 
+For image references on regular Seedance, including 2.5 Flash, [accept the likeness agreement in Create](https://app.sogni.ai/account/model-consents/seedance-2-5) while signed in to the account that owns your API key. An existing acceptance carries over. If you receive `4103`, the error identifies the agreement and the model you requested. After accepting, submit the same request again.
+
 Seedance 2.5 Flash Uncensored uses `seedance-2-5-flash-uncensored` (hosted selector `seedance2-5-flash-uncensored`). It supports 4–30 seconds at 480p or 720p and uses the same one-time likeness and consent agreement.
 
 `seedance-2-5-uncensored` (hosted tool selector `seedance2-5-uncensored`) is

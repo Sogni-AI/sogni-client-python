@@ -22,7 +22,13 @@ from . import ming_layers
 from .assets import ReusableUploads
 from .attribution import workload_attribution_to_wire_fields
 from .auth import ACCOUNT_CHANGED_MESSAGE, RequestSessionError, request_session_ended
-from .errors import MEDIA_ENCRYPTION_ERROR_CODES, ApiError, MediaEncryptionError, ProjectError
+from .errors import (
+    MEDIA_ENCRYPTION_ERROR_CODES,
+    MODEL_CONSENT_REQUIRED_ERROR_CODE,
+    ApiError,
+    MediaEncryptionError,
+    ProjectError,
+)
 from .events import DataEntity, EventEmitter
 from .ming_layers import MING_LAYER_MODEL_ID, MingLayerPlanRequest, MingLayerSet
 from .minimax_h3_control import (
@@ -3151,6 +3157,8 @@ def create_job_request_message(
         template["mingLayers"] = copy.deepcopy(params["mingLayers"])
     if params.get("network"):
         template["network"] = params["network"]
+    if project_type == "video" and is_seedance_model(params["modelId"]):
+        template["supportsSeedanceImageConsent"] = True
     if params.get("retainFailureMessage") is True:
         template["retainFailureMessage"] = True
     if "priorityMode" in params:
@@ -7652,6 +7660,17 @@ class ProjectsApi(EventEmitter):
             and code == _SERVER_RESTARTING_ERROR_CODE
             and data.get("jobID", "") in self._submitting_refusals
         )
+        project_id = data.get("jobID", "")
+        if (
+            not data.get("imgID")
+            and (
+                code == MODEL_CONSENT_REQUIRED_ERROR_CODE
+                or (code == 4007 and data.get("consentVerificationUnavailable") is True)
+            )
+            and project_id in self._unadmitted_requests
+            and self._project(project_id) is None
+        ):
+            self._submitting_refusals[project_id] = None
         if not restart_while_submitting:
             self._unadmitted_requests.pop(data.get("jobID", ""), None)
         if code is not None:
