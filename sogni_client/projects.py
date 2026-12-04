@@ -36,6 +36,7 @@ from .pay_as_you_go import (
     normalize_pay_as_you_go_switch_result,
 )
 from .personal_loras import PersonalLoras
+from .seed_speech import SeedSpeech
 from .queue_state import normalize_job_waiting_reasons, normalize_waiting_reason
 from .recovery import (
     PROJECT_LOST_ERROR,
@@ -1018,6 +1019,8 @@ def _video_export_fields(
     # Match the SDK receipt allowlist: valid top-level values win and missing
     # values never clear previously learned draft metadata.
     for source in (result, data):
+        if isinstance(source.get("hasSpeechCaptions"), bool):
+            fields_found["hasSpeechCaptions"] = source["hasSpeechCaptions"]
         for field in _SEEDANCE_DRAFT_FIELDS:
             value = source.get(field)
             if (
@@ -3079,10 +3082,15 @@ def create_job_request_message(
             "shift",
             "speaker",
             "instruct",
+            "speechDelivery",
+            "speechCaptions",
             "referenceText",
         ):
             if params.get(field) is not None:
                 keyframe[field] = params[field]
+        if params.get("speechOptions") is not None:
+            options = params["speechOptions"]
+            keyframe["speechOptions"] = normalize_params(options) if isinstance(options, dict) else options
         if params.get("referenceAudio"):
             keyframe["hasReferenceAudio"] = True
         keyframe["comfySampler"] = _validate_option(params.get("sampler"), options, "sampler")
@@ -3229,6 +3237,26 @@ class Job(DataEntity):
         return self._data.get("lastFrameUrl")
 
     lastFrameUrl = last_frame_url
+
+    @property
+    def has_speech_captions(self) -> bool | None:
+        """Whether an opted-in speech recording has downloadable word timings and subtitles."""
+        return self._data.get("hasSpeechCaptions")
+
+    hasSpeechCaptions = has_speech_captions
+
+    async def get_speech_captions_url(self, format: str) -> str:
+        """Mint a fresh owner-authorized URL for this recording's SRT or timing JSON."""
+        if format not in ("srt", "json"):
+            raise ValueError("Choose srt or json")
+        return await self._api.media_download_url({
+            "jobId": self.project_id,
+            "id": self.id,
+            "type": "complete",
+            "artifact": "speechCaptionsJson" if format == "json" else "speechCaptionsSrt",
+        })
+
+    getSpeechCaptionsUrl = get_speech_captions_url
 
     @property
     def seedance_draft(self) -> bool | None:
@@ -4398,6 +4426,7 @@ class ProjectsApi(EventEmitter):
         self._lora_catalog_cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._assets: ReusableUploads | None = None
         self._personal_loras: PersonalLoras | None = None
+        self._seed_speech: SeedSpeech | None = None
         self._transport_disconnected = False
         self._connected_at = 0.0
         self._authenticated_timer: asyncio.TimerHandle | None = None
@@ -4463,6 +4492,7 @@ class ProjectsApi(EventEmitter):
         socket.on("jobState", self._handle_job_state)
         socket.on("projectQueue", self._handle_project_queue)
         socket.on("jobProgress", self._handle_job_progress)
+        socket.on("speechAudio", lambda data: self.emit("speechAudio", data))
         socket.on("jobETA", self._handle_job_eta)
         socket.on("jobResult", self._handle_job_result)
         socket.on("jobError", self._handle_job_error)
@@ -4531,6 +4561,12 @@ class ProjectsApi(EventEmitter):
         self._sync_lock = asyncio.Lock()
         self._assets = None
         self._set_available_models([])
+
+    @property
+    def seed_speech(self) -> SeedSpeech:
+        if self._seed_speech is None:
+            self._seed_speech = SeedSpeech(self.client.rest)
+        return self._seed_speech
 
     @property
     def personal_loras(self) -> PersonalLoras:
@@ -6925,9 +6961,16 @@ class ProjectsApi(EventEmitter):
             data["steps"],
             data["numberOfMedia"],
         ]
+        characters = data.get("characters")
         response = await self.client.socket.get(
             "/api/v1/job-audio/estimate/" + "/".join(quote(str(item), safe="") for item in path),
             {
+                **({"activateVoice": "true"} if data.get("activateVoice") is True else {}),
+                **(
+                    {"characters": int(characters)}
+                    if _is_safe_integer(characters) and characters > 0
+                    else {}
+                ),
                 # Unpinned, the job renders on the connection's network, so
                 # quote that one.
                 "network": data.get("network") or self._current_network(),

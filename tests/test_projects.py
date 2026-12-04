@@ -507,6 +507,97 @@ def test_audio_request_keeps_audio_fields_and_omits_negative_prompt() -> None:
     assert message["outputFormat"] == "mp3"
 
 
+def test_seed_tts_preset_direction_and_billing_units() -> None:
+    script = "漢字𠀀AΩ， 🚀\r\n[chuckles]"
+    params = {
+        "type": "audio",
+        "modelId": "seed-tts-3-0",
+        "positivePrompt": script,
+        "numberOfMedia": 1,
+        "speaker": "multi_male_michael_v3_uranus_bigtts",
+        "language": "es-MX",
+        "instruct": "Say the last line quietly.",
+        "speechDelivery": {"speed": 0.9, "volume": 1, "pitch": -2},
+        "speechCaptions": True,
+        "speechOptions": {"inputFormat": "ssml", "sampleRate": 44100, "trailingSilenceMs": 250},
+        "outputFormat": "wav",
+    }
+    assert ProjectsApi(FakeClient()).is_audio_model_id(params["modelId"])
+    take = create_job_request_message("seed-1", params, model_options("audio"))
+    frame = take["keyFrames"][0]
+    for field in ("speaker", "language", "instruct", "speechDelivery", "speechCaptions", "speechOptions", "positivePrompt"):
+        assert frame[field] == params[field]
+    assert take["outputFormat"] == "wav"
+    assert sogni_client.count_seed_tts_characters(script) == 23
+    assert sogni_client.countSeedTtsCharacters("𠀀" * 10_000) == 20_000
+    assert sogni_client.count_seed_tts_characters("は한\u3006") == 3
+
+
+async def test_seed_private_library_first_use_and_preview_event() -> None:
+    client = FakeClient()
+    client.rest.post = AsyncMock(return_value={"data": {"id": "my-voice", "state": "ready"}})
+    api = ProjectsApi(client)
+    voice = await api.seed_speech.enroll("my-voice", name="Narrator", audio=b"abc", format="wav", language=1, rights_confirmed=True)
+    client.rest.post.assert_awaited_with("/v1/seed-speech/voices/my-voice", {
+        "name": "Narrator", "audio": "YWJj", "format": "wav", "language": 1, "rightsConfirmed": True,
+    })
+    assert voice["state"] == "ready"
+    await api.seed_speech.save_dictionary(["omg/oh my god"], 1)
+    client.rest.post.assert_awaited_with("/v1/seed-speech/dictionary", {"tone": ["omg/oh my god"], "revision": 1})
+    frame = create_job_request_message("p", {
+        "type": "audio", "modelId": "seed-tts-3-0", "positivePrompt": "Hello",
+        "speechOptions": {"private_voice_id": "my-voice", "activate_voice": True, "dictionary_revision": 2, "stream_playback": True},
+    }, model_options("audio"))["keyFrames"][0]
+    assert frame["speechOptions"] == {"privateVoiceId": "my-voice", "activateVoice": True, "dictionaryRevision": 2, "streamPlayback": True}
+    chunks = []
+    api.on("speechAudio", chunks.append)
+    packet = {"projectId": "p", "jobId": "j", "sequence": 0, "pcm": "AQI=", "sampleRate": 24000}
+    client.socket.emit("speechAudio", packet)
+    assert chunks == [packet]
+
+
+async def test_seed_tts_restored_recording_refreshes_each_caption_artifact() -> None:
+    api = ProjectsApi(FakeClient())
+    project = Project({"type": "audio", "modelId": "seed-tts-3-0", "numberOfMedia": 1}, api)
+    api._projects.append(project)
+    api._handle_job_state({"type": "jobStarted", "jobID": project.id, "imgID": "take"})
+    job = project.job("take")
+    assert job and job.has_speech_captions is None
+    await job._sync_with_rest_data({"result": {"hasSpeechCaptions": True}})
+    assert job.has_speech_captions is True
+    api.media_download_url = AsyncMock(return_value="https://cdn.example/subtitles")
+    for format, artifact in (("json", "speechCaptionsJson"), ("srt", "speechCaptionsSrt")):
+        assert await job.get_speech_captions_url(format) == "https://cdn.example/subtitles"
+        api.media_download_url.assert_awaited_with(
+            {"jobId": project.id, "id": "take", "type": "complete", "artifact": artifact}
+        )
+
+
+async def test_seed_tts_audio_estimate_transmits_only_positive_safe_units() -> None:
+    client = FakeClient()
+    price = dict.fromkeys(("costInToken", "costInUSD", "costInSpark", "costInSogni"), "1")
+    client.socket.get = AsyncMock(return_value={"quote": {"project": price}})
+    api = ProjectsApi(client)
+    options = dict(
+        token_type="spark",
+        model="seed-tts-3-0",
+        duration=30,
+        steps=1,
+        number_of_media=2,
+        network="fast",
+        billing_mode="tokens",
+    )
+    for value in (20_000, None, 0, -1, True, 1.5, 2**53):
+        await api.estimate_audio_cost(**options, characters=value)
+        path, query = client.socket.get.await_args.args
+        assert path == "/api/v1/job-audio/estimate/spark/seed-tts-3-0/30/1/2"
+        assert query["network"] == "fast" and query["billingMode"] == "tokens"
+        if value == 20_000:
+            assert query["characters"] == value
+        else:
+            assert "characters" not in query
+
+
 def test_speech_request_keeps_voice_controls_and_clone_reference() -> None:
     message = create_job_request_message(
         "speech-1",

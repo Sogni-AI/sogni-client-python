@@ -418,8 +418,28 @@ def is_audio_model(model_id: str) -> bool:
     return (
         model_id.startswith("ace_step")
         or model_id.startswith("qwen3_tts_")
-        or model_id == "minimax_music3"
+        or model_id in {"minimax_music3", "seed-tts-3-0"}
     )
+
+
+# Unicode 16.0 Scripts.txt, Script=Han, as used by the Socket billing service.
+# The standard library's re module has no Unicode Script property.
+_SEED_TTS_HAN = re.compile(
+    r"[\u2e80-\u2e99\u2e9b-\u2ef3\u2f00-\u2fd5\u3005\u3007\u3021-\u3029\u3038-\u303b"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufa6d\ufa70-\ufad9"
+    r"\U00016fe2-\U00016fe3\U00016ff0-\U00016ff1\U00020000-\U0002a6df"
+    r"\U0002a700-\U0002b739\U0002b740-\U0002b81d\U0002b820-\U0002cea1"
+    r"\U0002ceb0-\U0002ebe0\U0002ebf0-\U0002ee5d\U0002f800-\U0002fa1d"
+    r"\U00030000-\U0003134a\U00031350-\U000323af]"
+)
+
+
+def count_seed_tts_characters(script: str) -> int:
+    """Return billable units per take, counting Han twice and all other code points once."""
+    return len(script) + len(_SEED_TTS_HAN.findall(script))
+
+
+countSeedTtsCharacters = count_seed_tts_characters
 
 
 #: Canonical id of the prompt-free single-image (front view only) image-to-3D workflow.

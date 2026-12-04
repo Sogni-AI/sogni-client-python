@@ -147,6 +147,44 @@ python examples/krea_identity_edit.py scene.png identity.png \
   --count 4
 ```
 
+## Direct a voice with Seed TTS 3.0
+
+Choose a preset from the model's voice catalog. Put the spoken words and inline cues in the
+script and describe the performance in `instruct`. Seed uses Premium Spark. Quote the number
+of billable characters per take, including spaces and cues. Each Han character counts twice.
+
+```python
+from sogni_client import count_seed_tts_characters
+
+script = "Wait. Is the cat flying this thing? [chuckles]Look at his little headset. Keep that shot."
+quote = await sogni.projects.estimate_audio_cost(
+    model="seed-tts-3-0", token_type="spark", network="fast", billing_mode="tokens",
+    duration=30, steps=1, number_of_media=1, characters=count_seed_tts_characters(script),
+)
+project = await sogni.projects.create(
+    type="audio", model_id="seed-tts-3-0", positive_prompt=script,
+    speaker="multi_male_michael_v3_uranus_bigtts", language="en",
+    instruct="Watch the rough cut with a friend. Say the last line like the decision is made.",
+    speech_delivery={"speed": 1.0, "volume": 1.0, "pitch": 0}, output_format="wav",
+    speech_options={"sample_rate": 48000, "trailing_silence_ms": 500}, speech_captions=True,
+    token_type="spark", network="fast", billing_mode="tokens", number_of_media=1,
+)
+await project.wait_for_completion()
+take = project.jobs[0]
+if take.has_speech_captions:
+    subtitle_url = await take.get_speech_captions_url("srt")
+    word_timing_url = await take.get_speech_captions_url("json")
+```
+
+The quote API requires duration and steps for audio projects. Seed prices the script and take count.
+To supply SSML, set `speech_options={"input_format": "ssml"}` and quote the full document in `positive_prompt`, including its tags. For plain text, set `normalize_text` to `False` to disable number and date normalization or `parse_markdown` to `True` to enable Markdown parsing.
+
+MP3 and WAV default to 24 kHz and also accept 8, 16, 22.05, 32, 44.1 and 48 kHz. Set `output_format="ogg"` for 48 kHz Opus. Compressed output accepts a `bit_rate` of 64000 or 160000 inside `speech_options`. An 8 kHz MP3 uses 64000. Trailing silence accepts 0–30,000 milliseconds. The speech voice catalog lists supported caption locales in `captionLanguages`.
+
+Manage your private library with `sogni.projects.seed_speech`. Call `voices()` for recording language IDs, then `enroll(str(uuid4()), name=..., audio=recording_bytes, format="wav", language=1, rights_confirmed=True)` with your own 10–60 second recording. Use `voice(id)` to refresh its status and preview, `rename(id, name)` to rename it or `remove(id)` to remove it from your Sogni library.
+
+For first use, quote one take with `activate_voice=True` and submit `speech_options={"private_voice_id": id, "activate_voice": True}`. Omit `speaker`. Later takes with an active voice omit the activation option. Read `dictionary()`, edit its rules with `save_dictionary(["omg/oh my god"], revision)`, and pass the returned revision as `dictionary_revision` inside `speech_options`. Set `stream_playback=True` inside the same options and subscribe to `projects.on("speechAudio", callback)` to receive base64 signed 16-bit mono PCM chunks for the take. The ordinary completed file retains its selected encoding.
+
 ## Generate speech with Qwen3-TTS
 
 Qwen3-TTS exposes three audio model IDs: studio voices, voice cloning, and
