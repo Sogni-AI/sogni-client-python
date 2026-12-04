@@ -23,13 +23,23 @@ class SeedSpeech:
         return (await self._rest.get(self._voice(voice_id)))["data"]
 
     async def enroll(
-        self, voice_id: str, *, name: str, audio: bytes, format: str, language: int,
-        rights_confirmed: bool, transcript: str | None = None,
+        self,
+        voice_id: str,
+        *,
+        name: str,
+        audio: bytes,
+        format: str,
+        language: int,
+        rights_confirmed: bool,
+        transcript: str | None = None,
     ) -> dict[str, Any]:
         """Use a fresh UUID per recording, reusing it on an enrollment retry."""
         body = {
-            "name": name, "audio": base64.b64encode(audio).decode("ascii"), "format": format,
-            "language": language, "rightsConfirmed": rights_confirmed,
+            "name": name,
+            "audio": base64.b64encode(audio).decode("ascii"),
+            "format": format,
+            "language": language,
+            "rightsConfirmed": rights_confirmed,
             **({"transcript": transcript} if transcript is not None else {}),
         }
         return (await self._rest.post(self._voice(voice_id), body))["data"]
@@ -44,6 +54,8 @@ class SeedSpeech:
         return (await self._rest.get("/v1/seed-speech/dictionary"))["data"]
 
     async def save_dictionary(self, tone: list[str], revision: int) -> dict[str, Any]:
-        return (await self._rest.post(
-            "/v1/seed-speech/dictionary", {"tone": tone, "revision": revision}
-        ))["data"]
+        return (
+            await self._rest.post(
+                "/v1/seed-speech/dictionary", {"tone": tone, "revision": revision}
+            )
+        )["data"]

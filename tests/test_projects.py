@@ -525,7 +525,15 @@ def test_seed_tts_preset_direction_and_billing_units() -> None:
     assert ProjectsApi(FakeClient()).is_audio_model_id(params["modelId"])
     take = create_job_request_message("seed-1", params, model_options("audio"))
     frame = take["keyFrames"][0]
-    for field in ("speaker", "language", "instruct", "speechDelivery", "speechCaptions", "speechOptions", "positivePrompt"):
+    for field in (
+        "speaker",
+        "language",
+        "instruct",
+        "speechDelivery",
+        "speechCaptions",
+        "speechOptions",
+        "positivePrompt",
+    ):
         assert frame[field] == params[field]
     assert take["outputFormat"] == "wav"
     assert sogni_client.count_seed_tts_characters(script) == 23
@@ -537,18 +545,45 @@ async def test_seed_private_library_first_use_and_preview_event() -> None:
     client = FakeClient()
     client.rest.post = AsyncMock(return_value={"data": {"id": "my-voice", "state": "ready"}})
     api = ProjectsApi(client)
-    voice = await api.seed_speech.enroll("my-voice", name="Narrator", audio=b"abc", format="wav", language=1, rights_confirmed=True)
-    client.rest.post.assert_awaited_with("/v1/seed-speech/voices/my-voice", {
-        "name": "Narrator", "audio": "YWJj", "format": "wav", "language": 1, "rightsConfirmed": True,
-    })
+    voice = await api.seed_speech.enroll(
+        "my-voice", name="Narrator", audio=b"abc", format="wav", language=1, rights_confirmed=True
+    )
+    client.rest.post.assert_awaited_with(
+        "/v1/seed-speech/voices/my-voice",
+        {
+            "name": "Narrator",
+            "audio": "YWJj",
+            "format": "wav",
+            "language": 1,
+            "rightsConfirmed": True,
+        },
+    )
     assert voice["state"] == "ready"
     await api.seed_speech.save_dictionary(["omg/oh my god"], 1)
-    client.rest.post.assert_awaited_with("/v1/seed-speech/dictionary", {"tone": ["omg/oh my god"], "revision": 1})
-    frame = create_job_request_message("p", {
-        "type": "audio", "modelId": "seed-tts-3-0", "positivePrompt": "Hello",
-        "speechOptions": {"private_voice_id": "my-voice", "activate_voice": True, "dictionary_revision": 2, "stream_playback": True},
-    }, model_options("audio"))["keyFrames"][0]
-    assert frame["speechOptions"] == {"privateVoiceId": "my-voice", "activateVoice": True, "dictionaryRevision": 2, "streamPlayback": True}
+    client.rest.post.assert_awaited_with(
+        "/v1/seed-speech/dictionary", {"tone": ["omg/oh my god"], "revision": 1}
+    )
+    frame = create_job_request_message(
+        "p",
+        {
+            "type": "audio",
+            "modelId": "seed-tts-3-0",
+            "positivePrompt": "Hello",
+            "speechOptions": {
+                "private_voice_id": "my-voice",
+                "activate_voice": True,
+                "dictionary_revision": 2,
+                "stream_playback": True,
+            },
+        },
+        model_options("audio"),
+    )["keyFrames"][0]
+    assert frame["speechOptions"] == {
+        "privateVoiceId": "my-voice",
+        "activateVoice": True,
+        "dictionaryRevision": 2,
+        "streamPlayback": True,
+    }
     chunks = []
     api.on("speechAudio", chunks.append)
     packet = {"projectId": "p", "jobId": "j", "sequence": 0, "pcm": "AQI=", "sampleRate": 24000}
@@ -604,7 +639,11 @@ async def test_seed_audio_quote_request_and_completed_artifact(edition: str | No
     api = ProjectsApi(FakeClient())
     source = "https://example.com/scene.mp4"
     api.client.socket.post = AsyncMock(return_value={"quoteId": "pinned"})
-    quote = await api.quote_seed_audio_translation(source, edition) if edition else await api.quote_seed_audio_translation(source)
+    quote = (
+        await api.quote_seed_audio_translation(source, edition)
+        if edition
+        else await api.quote_seed_audio_translation(source)
+    )
     api.client.socket.post.assert_awaited_once_with(
         "/api/v1/job-audio/quote",
         {

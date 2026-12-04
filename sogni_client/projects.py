@@ -42,7 +42,6 @@ from .pay_as_you_go import (
     normalize_pay_as_you_go_switch_result,
 )
 from .personal_loras import PersonalLoras
-from .seed_speech import SeedSpeech
 from .queue_state import normalize_job_waiting_reasons, normalize_waiting_reason
 from .recovery import (
     PROJECT_LOST_ERROR,
@@ -51,10 +50,17 @@ from .recovery import (
     is_recovered_job_finished,
     project_params_from_recovered_project,
 )
+from .seed_speech import SeedSpeech
 from .transport import ApiClient, WebSocketClient
 from .utils import (
-    SEED_AUDIO_MODELS,
     BIREFNET_BACKGROUND_REMOVAL_MODEL_ID,
+    KANDINSKY_IMAGESR2_DEFAULT_VARIANT,
+    KANDINSKY_IMAGESR2_MAX_TILES,
+    KANDINSKY_IMAGESR2_MIN_SOURCE_EDGE,
+    KANDINSKY_IMAGESR2_MODEL_ID,
+    KANDINSKY_IMAGESR2_VARIANTS,
+    MING_IMAGE_DESIGN_MODEL_ID,
+    MING_IMAGE_DESIGN_RECIPE,
     MINIMAX_H3_BASE_FRAMES,
     MINIMAX_H3_DIMENSION_STEP,
     MINIMAX_H3_FRAME_STEP,
@@ -65,10 +71,13 @@ from .utils import (
     MINIMAX_H3_MAX_PIXELS,
     MINIMAX_H3_MIN_DURATION,
     MINIMAX_H3_MIN_FRAMES,
+    MOSS_IMAGE_STEPPE_2X_MODEL_ID,
+    MOSS_IMAGE_STEPPE_2X_SIZES,
     PIXAL3D_IMAGE_TO_3D_MODEL_ID,
     PIXAL3D_MULTIVIEW_IMAGE_TO_3D_MODEL_ID,
     PIXAL3D_ORBIT_VIEW_SLOTS,
     SAM3_IMAGE_SEGMENT_MODEL_ID,
+    SEED_AUDIO_MODELS,
     SEEDREAM_5_5_MODEL_ID,
     SEEDREAM_5_5_UNCENSORED_MODEL_ID,
     SEEDREAM_5_PRO_MODEL_ID,
@@ -93,6 +102,7 @@ from .utils import (
     is_minimax_h3_reference_model,
     is_minimax_h3_turbo_model,
     is_model_artifact_model,
+    is_moss_image_model,
     is_pixal3d_model,
     is_pixal3d_multiview_model,
     is_relay_vsr_model,
@@ -105,6 +115,7 @@ from .utils import (
     is_video_upscale_model,
     is_wan3_enhanced_model,
     is_wan3_model,
+    kandinsky_tile_count,
     new_id,
     normalize_params,
     read_media,
@@ -965,8 +976,107 @@ def _assert_image_upload_body(body: bytes, slot: str) -> None:
     raise _api_error(f"{slot} is not image data: {found}. Upload the image file itself.")
 
 
+def _validate_ming_image_size(
+    width: Any = None, height: Any = None, size_preset: Any = None
+) -> None:
+    if size_preset and size_preset != "custom":
+        return
+    if width is None and height is None and size_preset != "custom":
+        return
+    if (
+        isinstance(width, bool)
+        or isinstance(height, bool)
+        or not isinstance(width, (int, float))
+        or not isinstance(height, (int, float))
+        or not width
+        or not height
+        or width % 16 != 0
+        or height % 16 != 0
+        or width < 512
+        or height < 512
+        or width > 1536
+        or height > 1536
+        or width * height > 1024 * 1024
+    ):
+        raise ValueError(
+            "Ming Image 0.2 Design needs both sides aligned to 16, 512 to 1536 pixels each "
+            "and at most 1,048,576 pixels."
+        )
+
+
+def _validate_ming_image_options(params: dict[str, Any]) -> None:
+    if (
+        params.get("startingImage")
+        or _js_length(params.get("contextImages"))
+        or params.get("controlNet")
+    ):
+        raise ValueError("Ming Image 0.2 Design takes text only.")
+    if params.get("negativePrompt") or params.get("loras") or params.get("loraStrengths"):
+        raise ValueError("Ming Image 0.2 Design does not support negative prompts or LoRAs.")
+    if params.get("steps") is not None and params["steps"] != MING_IMAGE_DESIGN_RECIPE["steps"]:
+        raise ValueError("Ming Image 0.2 Design uses exactly 12 steps.")
+    if (
+        params.get("guidance") is not None
+        and params["guidance"] != MING_IMAGE_DESIGN_RECIPE["guidance"]
+    ):
+        raise ValueError("Ming Image 0.2 Design uses fixed guidance of 1.")
+    if (
+        params.get("sampler") is not None
+        and params["sampler"] != MING_IMAGE_DESIGN_RECIPE["sampler"]
+    ):
+        raise ValueError("Ming Image 0.2 Design requires the euler sampler.")
+    if (
+        params.get("scheduler") is not None
+        and params["scheduler"] != MING_IMAGE_DESIGN_RECIPE["scheduler"]
+    ):
+        raise ValueError("Ming Image 0.2 Design requires the simple scheduler.")
+    _validate_ming_image_size(
+        width=params.get("width"),
+        height=params.get("height"),
+        size_preset=params.get("sizePreset"),
+    )
+
+
+def _validate_moss_image_steppe_2x_size(width: Any, height: Any) -> None:
+    if (
+        isinstance(width, bool)
+        or isinstance(height, bool)
+        or not isinstance(width, (int, float))
+        or not isinstance(height, (int, float))
+        or width != height
+        or width not in MOSS_IMAGE_STEPPE_2X_SIZES
+    ):
+        raise ValueError(
+            f"{MOSS_IMAGE_STEPPE_2X_MODEL_ID} delivers 1024x1024 or 2048x2048 "
+            f"(got {width}x{height})"
+        )
+
+
+def _validate_kandinsky_imagesr2_source(variant: str, width: Any, height: Any) -> None:
+    if (
+        not _is_safe_integer(width)
+        or not _is_safe_integer(height)
+        or width < KANDINSKY_IMAGESR2_MIN_SOURCE_EDGE
+        or height < KANDINSKY_IMAGESR2_MIN_SOURCE_EDGE
+    ):
+        raise ValueError(
+            f"{KANDINSKY_IMAGESR2_MODEL_ID} needs the source image's width and height in whole "
+            f"pixels, each at least {KANDINSKY_IMAGESR2_MIN_SOURCE_EDGE} (got {width}x{height})"
+        )
+    tiles = kandinsky_tile_count(variant, int(width), int(height))
+    max_tiles = KANDINSKY_IMAGESR2_MAX_TILES[variant]
+    if tiles > max_tiles:
+        raise ValueError(
+            f"{KANDINSKY_IMAGESR2_MODEL_ID} {variant} accepts sources up to {max_tiles} tiles "
+            f"(timed up to 2048x2048 at x1, x2 and x4); a {int(width)}x{int(height)} source is "
+            f"{tiles} tiles. Resize the source and try again"
+        )
+
+
 def _custom_image_size_bounds(model_id: str) -> tuple[int, int]:
-    if model_id in ("moss_image_sft_int8_convrot", "moss_image_sft_dmd8_int8_convrot"):
+    if model_id == KANDINSKY_IMAGESR2_MODEL_ID:
+        return KANDINSKY_IMAGESR2_MIN_SOURCE_EDGE, 9007199254740991
+    if is_moss_image_model(model_id):
         return 512, 2048
     if model_id == "rtx_vsr_pro":
         return 512, 15360
@@ -2415,7 +2525,20 @@ def _apply_sam3_and_pixal3d_params(keyframe: dict[str, Any], params: dict[str, A
     # declares, so an unset field lets each worker run its own shipped default,
     # while naming it preserves compatibility with explicit callers.
     template_variant = params.get("templateVariant")
-    if template_variant is not None:
+    if model_id == KANDINSKY_IMAGESR2_MODEL_ID:
+        if not params.get("startingImage"):
+            raise ValueError(f"{KANDINSKY_IMAGESR2_MODEL_ID} requires startingImage")
+        variant = (
+            KANDINSKY_IMAGESR2_DEFAULT_VARIANT if template_variant is None else template_variant
+        )
+        if not isinstance(variant, str) or variant not in KANDINSKY_IMAGESR2_VARIANTS:
+            raise ValueError(
+                f"templateVariant must be one of: {', '.join(KANDINSKY_IMAGESR2_VARIANTS)}"
+            )
+        keyframe["templateVariant"] = variant
+        if params.get("width") is not None and params.get("height") is not None:
+            _validate_kandinsky_imagesr2_source(variant, params["width"], params["height"])
+    elif template_variant is not None:
         if params["modelId"] != _PIXAL3D_WORKFLOW_ID:
             raise ValueError(f"templateVariant is only supported by {_PIXAL3D_WORKFLOW_ID}")
         if template_variant not in _PIXAL3D_TEMPLATE_VARIANTS:
@@ -2545,13 +2668,13 @@ def create_job_request_message(
                 raise _api_error(f"{name} must be a finite number between 0 and 100")
             if value != 1:
                 keyframe[name] = value
-        if params["modelId"] in (
-            "moss_image_sft_int8_convrot",
-            "moss_image_sft_dmd8_int8_convrot",
-        ) and (params.get("startingImage") or params.get("contextImages")):
+        if is_moss_image_model(params["modelId"]) and (
+            params.get("startingImage") or params.get("contextImages")
+        ):
             raise _api_error(
                 "MOSS-Image SFT generates from text and does not accept guide or reference images."
             )
+        is_ming_design = params["modelId"] == MING_IMAGE_DESIGN_MODEL_ID
         if is_ming_layer:
             ming_layers.validate_recipe(params)
             source = params.get("startingImage")
@@ -2586,6 +2709,15 @@ def create_job_request_message(
             )
             keyframe.pop("negativePrompt", None)
             keyframe.pop("strength", None)
+        elif is_ming_design:
+            _validate_ming_image_options(params)
+            keyframe.update(
+                steps=MING_IMAGE_DESIGN_RECIPE["steps"],
+                guidanceScale=MING_IMAGE_DESIGN_RECIPE["guidance"],
+                comfySampler=MING_IMAGE_DESIGN_RECIPE["sampler"],
+                comfyScheduler=MING_IMAGE_DESIGN_RECIPE["scheduler"],
+            )
+            keyframe.pop("negativePrompt", None)
         contexts = params.get("contextImages") or []
         for index in range(1, 17):
             keyframe[f"hasContextImage{index}"] = (
@@ -2600,6 +2732,8 @@ def create_job_request_message(
                 "qwen_image_",
                 "flux3_",
                 "moss_image_",
+                "ming_image_",
+                "kandinsky_imagesr2_",
                 "wan_",
                 "ace_step",
                 "rtx_vsr_",
@@ -2609,7 +2743,7 @@ def create_job_request_message(
             )
         )
         if comfy or is_ming_layer:
-            if not is_ming_layer:
+            if not is_ming_layer and not is_ming_design:
                 keyframe["comfySampler"] = _validate_option(
                     params.get("sampler"), options, "sampler"
                 )
@@ -2708,6 +2842,8 @@ def create_job_request_message(
             )
         elif size_preset is None:
             keyframe.pop("sizePreset", None)
+        if params["modelId"] == MOSS_IMAGE_STEPPE_2X_MODEL_ID and keyframe.get("width") is not None:
+            _validate_moss_image_steppe_2x_size(keyframe["width"], keyframe["height"])
         _validate_gpt_image_options(params)
         _validate_seedream_options(params)
         for field in (
@@ -3113,7 +3249,9 @@ def create_job_request_message(
                 keyframe[field] = params[field]
         if params.get("speechOptions") is not None:
             options = params["speechOptions"]
-            keyframe["speechOptions"] = normalize_params(options) if isinstance(options, dict) else options
+            keyframe["speechOptions"] = (
+                normalize_params(options) if isinstance(options, dict) else options
+            )
         if params.get("referenceAudio"):
             keyframe["hasReferenceAudio"] = True
         keyframe["comfySampler"] = _validate_option(params.get("sampler"), options, "sampler")
@@ -3161,6 +3299,8 @@ def create_job_request_message(
         template["supportsSeedanceImageConsent"] = True
     if params.get("retainFailureMessage") is True:
         template["retainFailureMessage"] = True
+    if project_type == "image" and params.get("transparentBackground") is True:
+        template["transparentBackground"] = True
     if "priorityMode" in params:
         if not isinstance(params["priorityMode"], bool):
             raise ValueError("Priority mode must be true or false.")
@@ -3274,12 +3414,14 @@ class Job(DataEntity):
         """Mint a fresh owner-authorized URL for this recording's SRT or timing JSON."""
         if format not in ("srt", "json"):
             raise ValueError("Choose srt or json")
-        return await self._api.media_download_url({
-            "jobId": self.project_id,
-            "id": self.id,
-            "type": "complete",
-            "artifact": "speechCaptionsJson" if format == "json" else "speechCaptionsSrt",
-        })
+        return await self._api.media_download_url(
+            {
+                "jobId": self.project_id,
+                "id": self.id,
+                "type": "complete",
+                "artifact": "speechCaptionsJson" if format == "json" else "speechCaptionsSrt",
+            }
+        )
 
     getSpeechCaptionsUrl = get_speech_captions_url
 
@@ -3619,18 +3761,30 @@ class Job(DataEntity):
         The enhancer is a different model from the parent, and models do not
         share size-preset ids, so a preset is resolved against the parent's own
         model. ``None`` when the parent used its model's default size.
+        Kandinsky ImageSR 2.0's width and height are its source, so its canvas
+        is the source times the scale of its ``templateVariant`` (x2 when omitted).
         """
         params = self._project.params
         preset = params.get("sizePreset")
         if not preset or preset == "custom":
             width, height = params.get("width"), params.get("height")
-            return (width, height) if width and height else None
-        network = params.get("network") or _ENHANCEMENT_DEFAULTS["network"]
-        presets = await self._api.get_size_presets(network, params.get("modelId", ""))
-        match = next((item for item in presets if item.get("id") == preset), None)
-        if match is None:
-            raise ValueError(f'Size preset "{preset}" is not available for {params.get("modelId")}')
-        return match["width"], match["height"]
+            if not (width and height):
+                return None
+            size = (width, height)
+        else:
+            network = params.get("network") or _ENHANCEMENT_DEFAULTS["network"]
+            presets = await self._api.get_size_presets(network, params.get("modelId", ""))
+            match = next((item for item in presets if item.get("id") == preset), None)
+            if match is None:
+                raise ValueError(
+                    f'Size preset "{preset}" is not available for {params.get("modelId")}'
+                )
+            size = (match["width"], match["height"])
+        if params.get("modelId") == KANDINSKY_IMAGESR2_MODEL_ID:
+            variant = params.get("templateVariant") or KANDINSKY_IMAGESR2_DEFAULT_VARIANT
+            scale = KANDINSKY_IMAGESR2_VARIANTS[variant]
+            size = (size[0] * scale, size[1] * scale)
+        return size
 
     async def enhance(
         self,
@@ -6768,6 +6922,7 @@ class ProjectsApi(EventEmitter):
         network = data.get("network", "fast")
         model = data["model"]
         is_ming_layer = model == MING_LAYER_MODEL_ID
+        is_ming_design = model == MING_IMAGE_DESIGN_MODEL_ID
         if is_ming_layer:
             recipe = {
                 key: data[key]
@@ -6783,6 +6938,25 @@ class ProjectsApi(EventEmitter):
             data.update(stepCount=12, previewCount=0)
             if not (data.get("width") and data.get("height")):
                 data.update(width=0, height=0)
+        if is_ming_design:
+            _validate_ming_image_size(
+                width=data.get("width"),
+                height=data.get("height"),
+                size_preset=data.get("sizePreset"),
+            )
+            data["stepCount"] = MING_IMAGE_DESIGN_RECIPE["steps"]
+        if model == KANDINSKY_IMAGESR2_MODEL_ID:
+            variant = (
+                KANDINSKY_IMAGESR2_DEFAULT_VARIANT
+                if data.get("templateVariant") is None
+                else data["templateVariant"]
+            )
+            if not isinstance(variant, str) or variant not in KANDINSKY_IMAGESR2_VARIANTS:
+                raise ValueError(
+                    f"templateVariant must be one of: {', '.join(KANDINSKY_IMAGESR2_VARIANTS)}"
+                )
+            if data.get("width") and data.get("height"):
+                _validate_kandinsky_imagesr2_source(variant, data["width"], data["height"])
         model_options = await self.get_model_options(model)
         if is_ming_layer and "mingLayers" in data:
             data["mingLayers"] = _nested_params(data["mingLayers"])
@@ -6814,7 +6988,16 @@ class ProjectsApi(EventEmitter):
         else:
             path.extend([data.get("width", 0), data.get("height", 0)])
         version = 2
-        if is_ming_layer:
+        if is_ming_design:
+            version = 3
+            path.extend(
+                [
+                    MING_IMAGE_DESIGN_RECIPE["guidance"],
+                    MING_IMAGE_DESIGN_RECIPE["sampler"],
+                    data.get("contextImages", 0),
+                ]
+            )
+        elif is_ming_layer:
             version = 3
             path.extend([2, "euler", 0])
         elif data.get("sampler") or "contextImages" in data:
@@ -6839,6 +7022,8 @@ class ProjectsApi(EventEmitter):
         # Seedream layer decomposition is quoted at the most it can return; its
         # charge settles to the images actually returned. The background and
         # text recognition do not change the price and are not sent.
+        if model == KANDINSKY_IMAGESR2_MODEL_ID and data.get("templateVariant"):
+            query["templateVariant"] = data["templateVariant"]
         if data.get("seedreamLayerDecomposition"):
             query["seedreamLayerDecomposition"] = "true"
         if data.get("seedreamLayerSize"):
@@ -7048,7 +7233,8 @@ class ProjectsApi(EventEmitter):
     ) -> dict[str, Any]:
         """Quote a translation against the server's saved copy of the source video."""
         return await self.quote_seed_audio(
-            {"seedAudioOperation": "translate", "referenceVideoUrls": [reference_video_url]}, model_id
+            {"seedAudioOperation": "translate", "referenceVideoUrls": [reference_video_url]},
+            model_id,
         )
 
     async def quote_seed_audio(

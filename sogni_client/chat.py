@@ -24,13 +24,21 @@ from .attribution import workload_attribution_to_wire_fields
 from .errors import ApiError, ChatJobError, extract_chat_job_error_fields
 from .events import EventEmitter
 from .ming_layers import MING_LAYER_MODEL_ID
-from .projects import HAPPYHORSE_RETIRED_MESSAGE, ProjectsApi
+from .projects import (
+    HAPPYHORSE_RETIRED_MESSAGE,
+    ProjectsApi,
+    _validate_ming_image_size,
+)
 from .transport import SWITCH_CONNECTION, ApiClient
 from .utils import (
+    KANDINSKY_IMAGESR2_MODEL_ID,
+    MING_IMAGE_DESIGN_MODEL_ID,
+    MOSS_IMAGE_STEPPE_2X_MODEL_ID,
     SEEDREAM_5_5_MODEL_ID,
     SEEDREAM_5_5_UNCENSORED_MODEL_ID,
     SEEDREAM_5_PRO_MODEL_ID,
     SEEDREAM_5_PRO_UNCENSORED_MODEL_ID,
+    _is_finite_number,
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
     is_minimax_h3_reference_model,
@@ -791,6 +799,7 @@ class ChatToolsApi:
         "gpt-image2.5": "gpt-image-2.5-flare",
         "sunburst": "gpt-image-2.5-sunburst",
         "flare": "gpt-image-2.5-flare",
+        "ming-image-design": MING_IMAGE_DESIGN_MODEL_ID,
         "ming-image-design-layer": MING_LAYER_MODEL_ID,
         "z-turbo": "z_image_turbo_bf16",
         "krea2-turbo": "krea2_turbo_fp8_scaled",
@@ -798,6 +807,7 @@ class ChatToolsApi:
         "moss-image": "moss_image_sft_int8_convrot",
         "moss-image-sft": "moss_image_sft_int8_convrot",
         "moss-image-8step": "moss_image_sft_dmd8_int8_convrot",
+        "moss-steppe-2x": MOSS_IMAGE_STEPPE_2X_MODEL_ID,
         # FLUX 3 Image Klein serves generate_image and edit_image (1-10 references).
         "flux-3-klein": "flux3_image_klein_sd_int8_convrot",
         "flux3-klein": "flux3_image_klein_sd_int8_convrot",
@@ -827,6 +837,7 @@ class ChatToolsApi:
             key: value
             for key, value in _IMAGE_SELECTORS.items()
             if not key.startswith("moss-image")
+            and key not in {"moss-steppe-2x", "ming-image-design"}
         },
         "qwen-lightning": "qwen_image_edit_2511_fp8_lightning",
         "qwen": "qwen_image_edit_2511_fp8",
@@ -956,6 +967,46 @@ class ChatToolsApi:
     }
 
     @staticmethod
+    def _validate_ming_image_tool_inputs(args: dict[str, Any]) -> None:
+        image_inputs = (
+            args.get("sourceImageIndex"),
+            args.get("sourceImageIndices"),
+            args.get("sourceImageUrl"),
+            args.get("source_image_url"),
+            args.get("startingImage"),
+            args.get("starting_image_strength"),
+            args.get("referenceImageIndex"),
+            args.get("referenceImageIndices"),
+            args.get("referenceImage"),
+            args.get("referenceImages"),
+            args.get("referenceImageUrl"),
+            args.get("referenceImageUrls"),
+            args.get("reference_image_url"),
+            args.get("reference_image_urls"),
+            args.get("contextImages"),
+            args.get("contextImageIndices"),
+            args.get("contextImageUrls"),
+            args.get("controlNet"),
+            args.get("mask_image_url"),
+            args.get("markup_image_url"),
+        )
+        if any(len(val) > 0 if isinstance(val, list) else val is not None for val in image_inputs):
+            raise ValueError("Ming Image 0.2 Design takes text only.")
+        width = args.get("width")
+        height = args.get("height")
+        _validate_ming_image_size(
+            width=width if _is_finite_number(width) else None,
+            height=height if _is_finite_number(height) else None,
+        )
+        aspect_ratio = args.get("aspectRatio")
+        if isinstance(aspect_ratio, str):
+            match = re.match(
+                r"^\s*([+-]?\d+(?:\.\d+)?)\s*[xX×]\s*([+-]?\d+(?:\.\d+)?)\s*$", aspect_ratio
+            )
+            if match:
+                _validate_ming_image_size(width=float(match.group(1)), height=float(match.group(2)))
+
+    @staticmethod
     def _selector_key(value: str) -> str:
         return "-".join(value.strip().lower().replace("_", "-").split())
 
@@ -1031,8 +1082,15 @@ class ChatToolsApi:
                 and (is_minimax_h3_prism_model(requested))
             )
             candidates = [model for model in models if model.get("media", "image") == media]
-            if media == "image" and any(m.get("id") == MING_LAYER_MODEL_ID for m in candidates):
-                candidates = [m for m in candidates if m.get("id") != MING_LAYER_MODEL_ID]
+            if media == "image" and any(
+                m.get("id") in {MING_LAYER_MODEL_ID, KANDINSKY_IMAGESR2_MODEL_ID}
+                for m in candidates
+            ):
+                candidates = [
+                    m
+                    for m in candidates
+                    if m.get("id") not in {MING_LAYER_MODEL_ID, KANDINSKY_IMAGESR2_MODEL_ID}
+                ]
                 if not candidates:
                     raise RuntimeError(
                         "No compatible image models currently available on the network"
@@ -1073,13 +1131,15 @@ class ChatToolsApi:
             elif name == "generate_music":
                 model_id = next(m for m in music_order if m in available)
             else:
-                # Seedream models are selected explicitly by name.
+                # Seedream, Ming Design, and MOSS Steppe 2x are selected explicitly by name.
                 model_id = max(
                     (
                         model
                         for model in candidates
                         if not is_seedream_model(model.get("id"))
                         and not is_minimax_h3_prism_model(model.get("id"))
+                        and model.get("id")
+                        not in {MING_IMAGE_DESIGN_MODEL_ID, MOSS_IMAGE_STEPPE_2X_MODEL_ID}
                     ),
                     key=lambda model: model.get("workerCount", 0),
                 )["id"]
@@ -1123,6 +1183,8 @@ class ChatToolsApi:
                 if args.get(source) is not None:
                     project_params[target] = args[source]
             if media == "image":
+                if model_id == MING_IMAGE_DESIGN_MODEL_ID:
+                    self._validate_ming_image_tool_inputs(args)
                 # Mirrors sogni-client's applyHostedImageOptions (5.41.0).
                 quality = args.get("gpt_image_quality", args.get("gptImageQuality"))
                 if isinstance(quality, str) and quality.strip():
@@ -1137,6 +1199,15 @@ class ChatToolsApi:
                 )
                 if compression is not None:
                     project_params["gptImageOutputCompression"] = compression
+                transparent_bg = args.get(
+                    "transparentBackground", args.get("transparent_background")
+                )
+                if transparent_bg is True:
+                    if model_id != MING_IMAGE_DESIGN_MODEL_ID:
+                        raise ValueError(
+                            "Transparent background is only available for Ming Image 0.2 Design"
+                        )
+                    project_params["transparentBackground"] = True
             if media == "video":
                 # Seedance 2.5 export options; projects.create validates them.
                 return_last_frame = args.get("returnLastFrame", args.get("return_last_frame"))

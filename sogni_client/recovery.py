@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from .ming_layers import MING_LAYER_MODEL_ID
-from .utils import b64_json_decode
+from .utils import KANDINSKY_IMAGESR2_MODEL_ID, KANDINSKY_IMAGESR2_VARIANTS, b64_json_decode
 
 #: ``originalCode`` of the error the SDK assigns when a remembered project is
 #: gone from the server and the REST API has no record of it.
@@ -189,6 +189,13 @@ def project_params_from_recovered_project(project: Mapping[str, Any]) -> dict[st
         for field in ("width", "height"):
             if _is_number(project.get(field)):
                 base[field] = project[field]
+        # Kandinsky ImageSR 2.0 delivers its source size times this scale; job.enhance() needs it.
+        if (
+            base["modelId"] == KANDINSKY_IMAGESR2_MODEL_ID
+            and isinstance(key_frame.get("templateVariant"), str)
+            and key_frame["templateVariant"] in KANDINSKY_IMAGESR2_VARIANTS
+        ):
+            base["templateVariant"] = key_frame["templateVariant"]
     elif media_type == "video":
         for field in ("width", "height"):
             if _is_number(project.get(field)):

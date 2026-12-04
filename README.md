@@ -12,6 +12,21 @@ no guide or reference images. See the [model guide](https://docs.sogni.ai/models
 The fast preset uses `model_id="moss_image_sft_dmd8_int8_convrot"` (hosted
 `model="moss-image-8step"`), exactly 8 steps and guidance 1. Sampler, scheduler
 and dimensions are the same. Both presets accept compatible Personal LoRAs.
+Opt-in `model_id="moss_image_sft_int8_convrot_steppe_2x"` (`MOSS_IMAGE_STEPPE_2X_MODEL_ID`,
+hosted `model="moss-steppe-2x"`) renders SFT at half size and upscales 2x with Steppe:
+`width` and `height` are the delivered square size (`1024x1024` or `2048x2048`), with
+Personal LoRAs supported and no rope scales.
+
+Ming Image 0.2 Design uses `model_id="ming_image_02_design_int8_convrot"`
+(`MING_IMAGE_DESIGN_MODEL_ID`, hosted `model="ming-image-design"`), text-only with a fixed
+recipe (12 steps, guidance 1, `euler`, `simple`), sizes aligned to 16 from 512–1536 per side
+and at most 1,048,576 pixels, and optional `transparent_background=True` for transparent
+PNG/WebP output.
+
+Kandinsky ImageSR 2.0 uses `model_id="kandinsky_imagesr2_int8_convrot"`
+(`KANDINSKY_IMAGESR2_MODEL_ID`): opt-in tiled image upscaler requiring `starting_image`,
+with `width`/`height` set to the source image's pixels (minimum 64 per edge; at most 9 tiles
+at `x1`, 25 at `x2`, or 121 at `x4`) and `template_variant="x2"` (default), `"x1"`, or `"x4"`.
 
 Projects accept optional `promptExpanded` (Python: `prompt_expanded`), a boolean reporting whether the submitted prompt was expanded. Omission means unknown; this does not enable expansion.
 

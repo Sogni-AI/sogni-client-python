@@ -503,6 +503,63 @@ def is_seedream_model(model_id: str | None) -> bool:
     return model_id in _SEEDREAM_MODEL_IDS
 
 
+#: Ming Image 0.2 Design: fixed-recipe text-to-image design model with optional
+#: transparent PNG/WebP backgrounds (``transparentBackground=True``).
+MING_IMAGE_DESIGN_MODEL_ID = "ming_image_02_design_int8_convrot"
+MING_IMAGE_DESIGN_RECIPE: dict[str, Any] = {
+    "steps": 12,
+    "guidance": 1,
+    "sampler": "euler",
+    "scheduler": "simple",
+}
+
+#: MOSS-Image SFT with a Steppe 2x latent upscale. Opt-in: ``width`` and
+#: ``height`` are the delivered square size (1024x1024 or 2048x2048).
+MOSS_IMAGE_STEPPE_2X_MODEL_ID = "moss_image_sft_int8_convrot_steppe_2x"
+MOSS_IMAGE_STEPPE_2X_SIZES: tuple[int, ...] = (1024, 2048)
+_MOSS_IMAGE_MODEL_IDS = frozenset(
+    {
+        "moss_image_sft_int8_convrot",
+        "moss_image_sft_dmd8_int8_convrot",
+        MOSS_IMAGE_STEPPE_2X_MODEL_ID,
+    }
+)
+
+
+def is_moss_image_model(model_id: str | None) -> bool:
+    """Whether ``model_id`` is a MOSS-Image SFT or Steppe 2x image model."""
+
+    return model_id in _MOSS_IMAGE_MODEL_IDS
+
+
+#: Kandinsky ImageSR 2.0: opt-in 1x / 2x / 4x tiled image upscaler.
+#: ``startingImage`` is required, ``width``/``height`` are the SOURCE image's
+#: pixels, and ``templateVariant`` selects the scale (``'x2'`` when omitted).
+KANDINSKY_IMAGESR2_MODEL_ID = "kandinsky_imagesr2_int8_convrot"
+KANDINSKY_IMAGESR2_VARIANTS: dict[str, int] = {"x1": 1, "x2": 2, "x4": 4}
+KANDINSKY_IMAGESR2_DEFAULT_VARIANT = "x2"
+KANDINSKY_IMAGESR2_MAX_TILES: dict[str, int] = {"x1": 9, "x2": 25, "x4": 121}
+KANDINSKY_IMAGESR2_MIN_SOURCE_EDGE = 64
+
+
+def kandinsky_tiles_along_axis(length: int, scale: int) -> int:
+    """Tiles along one source axis: ``1 + max(0, ceil((L - 1024/f) / (768/f)))``."""
+
+    return 1 + max(0, math.ceil((length - 1024 / scale) / (768 / scale)))
+
+
+def kandinsky_tile_count(variant: str, width: int, height: int) -> int:
+    """Total Kandinsky ImageSR 2.0 tiles for ``variant`` at source ``width`` x ``height``."""
+
+    scale = KANDINSKY_IMAGESR2_VARIANTS[variant]
+    return kandinsky_tiles_along_axis(width, scale) * kandinsky_tiles_along_axis(height, scale)
+
+
+isMossImageModel = is_moss_image_model
+kandinskyTilesAlongAxis = kandinsky_tiles_along_axis
+kandinskyTileCount = kandinsky_tile_count
+
+
 def is_model_artifact_model(model_id: str) -> bool:
     """Check if a model returns a downloadable 3D model artifact."""
 
@@ -628,7 +685,11 @@ def requires_starting_image(model_id: str) -> bool:
     generating from a prompt alone.
     """
 
-    return is_segmentation_model(model_id) or is_model_artifact_model(model_id)
+    return (
+        model_id == KANDINSKY_IMAGESR2_MODEL_ID
+        or is_segmentation_model(model_id)
+        or is_model_artifact_model(model_id)
+    )
 
 
 isVideoModel = is_video_model
