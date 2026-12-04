@@ -414,11 +414,15 @@ def is_video_model(model_id: str) -> bool:
     )
 
 
+SEED_AUDIO_MODELS = {"seed-audio-1-5", "seed-audio-1-5-uncensored"}
+
+
 def is_audio_model(model_id: str) -> bool:
     return (
         model_id.startswith("ace_step")
         or model_id.startswith("qwen3_tts_")
         or model_id in {"minimax_music3", "seed-tts-3-0"}
+        or model_id in SEED_AUDIO_MODELS
     )
 
 

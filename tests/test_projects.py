@@ -598,6 +598,59 @@ async def test_seed_tts_audio_estimate_transmits_only_positive_safe_units() -> N
             assert "characters" not in query
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("edition", [None, "seed-audio-1-5-uncensored"])
+async def test_seed_audio_quote_request_and_completed_artifact(edition: str | None) -> None:
+    api = ProjectsApi(FakeClient())
+    source = "https://example.com/scene.mp4"
+    api.client.socket.post = AsyncMock(return_value={"quoteId": "pinned"})
+    quote = await api.quote_seed_audio_translation(source, edition) if edition else await api.quote_seed_audio_translation(source)
+    api.client.socket.post.assert_awaited_once_with(
+        "/api/v1/job-audio/quote",
+        {
+            "model": edition or "seed-audio-1-5",
+            "seedAudioOperation": "translate",
+            "referenceVideoUrls": [source],
+            "tokenType": "spark",
+            "numberOfMedia": 1,
+        },
+        timeout=190.0,
+    )
+    params = {
+        "type": "audio",
+        "modelId": edition or "seed-audio-1-5",
+        "positivePrompt": "",
+        "seedAudioOperation": "translate",
+        "seedAudioQuoteId": quote["quoteId"],
+        "seedAudioDubbing": {"targetLanguage": "es-MX"},
+        "seedAudioInclude": ["video_url"],
+    }
+    frame = create_job_request_message("project", params, model_options("audio"))["keyFrames"][0]
+    for field in ("seedAudioOperation", "seedAudioQuoteId", "seedAudioDubbing", "seedAudioInclude"):
+        assert frame[field] == params[field]
+    job = _seedance_project(api)._add_job(
+        {
+            "id": "dub",
+            "projectId": "project",
+            "status": "completed",
+            "seedAudioArtifacts": [{"id": "video", "kind": "video"}],
+        }
+    )
+    api.media_download_url = AsyncMock(return_value="signed-url")
+    assert await job.get_seed_audio_artifact_url("video") == "signed-url"
+    api.media_download_url.assert_awaited_once_with(
+        {
+            "jobId": job.project_id,
+            "id": "dub",
+            "type": "complete",
+            "artifact": "seedAudio",
+            "seedAudioArtifactId": "video",
+        }
+    )
+    with pytest.raises(ValueError):
+        await job.get_seed_audio_artifact_url("missing")
+
+
 def test_speech_request_keeps_voice_controls_and_clone_reference() -> None:
     message = create_job_request_message(
         "speech-1",

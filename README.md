@@ -1457,6 +1457,28 @@ Responses can be up to five minutes old, so poll no more often than that. The
 [Changelog API reference](https://docs.sogni.ai/api-reference/changelog/) has
 the full contract, including the JSON Feed and Atom feeds.
 
+## Dub a video with Seed Audio 1.5
+
+On a deployment that serves `seed-audio-1-5`, quote the source video before creating a translated dub. The server measures and saves the source. Show the artist `offer["quote"]["project"]["costInSpark"]` before they accept the price.
+
+```python
+offer = await sogni.projects.quote_seed_audio_translation(source_video_url)
+# Continue after the artist accepts the displayed price.
+project = await sogni.projects.create(
+    type="audio", model_id="seed-audio-1-5", positive_prompt="",
+    token_type="spark", billing_mode="tokens", number_of_media=1,
+    seed_audio_operation="translate", seed_audio_quote_id=offer["quoteId"],
+    seed_audio_dubbing={"targetLanguage": "es-MX"},
+    seed_audio_include=["video_url", "subtitles.srt", "subtitles_source.srt"],
+)
+await project.wait_for_completion()
+job = project.jobs[0]
+for item in job.seed_audio_artifacts or []:
+    print(item["id"], item["format"], await job.get_seed_audio_artifact_url(item["id"]))
+```
+
+Reopening the job preserves the file IDs. Ask for a fresh URL when an artist downloads a video, track or subtitle.
+
 ## Segmentation and 3D models
 
 These workflows transform a source image instead of generating from a prompt, so
