@@ -3843,6 +3843,11 @@ class Job(DataEntity):
             and media_encryption._opted_in
         ):
             params["mediaEncryption"] = True
+        saved_uploads = values.get("savedUploads")
+        if saved_uploads is None:
+            saved_uploads = self._project.params.get("savedUploads")
+        if saved_uploads is not None:
+            params["savedUploads"] = saved_uploads
         project = await self._api.create(params)
         self._enhancement_project = project
 
@@ -4610,11 +4615,18 @@ class _PendingPremiumSparkSwitch:
 
 class ProjectsApi(EventEmitter):
     def __init__(
-        self, client: ApiClient, *, media_encryption: MediaEncryptionApi | None = None
+        self,
+        client: ApiClient,
+        *,
+        media_encryption: MediaEncryptionApi | None = None,
+        saved_uploads: bool = True,
     ) -> None:
         super().__init__()
+        if not isinstance(saved_uploads, bool):
+            raise ValueError("saved_uploads must be a boolean")
         self.client = client
         self._media_encryption = media_encryption
+        self._saved_uploads = saved_uploads
         # Encryption of projects whose uploads are in progress, by project id.
         self._project_encryption: dict[str, Any] = {}
         self._available_models: list[dict[str, Any]] = []
@@ -4981,6 +4993,7 @@ class ProjectsApi(EventEmitter):
         """
         assert_session = self._capture_session()
         data = _nested_params(normalize_params(params, **kwargs))
+        self._use_saved_uploads(data)
         for required in ("type", "modelId", "positivePrompt", "numberOfMedia"):
             if required not in data:
                 raise ValueError(f"{required} is required")
@@ -5210,14 +5223,25 @@ class ProjectsApi(EventEmitter):
         )
         return model is None or model.get("mediaEncryptionInputs") is not False
 
+    def _use_saved_uploads(self, data: dict[str, Any]) -> bool:
+        override = data.get("savedUploads")
+        if override is None:
+            return self._saved_uploads
+        if not isinstance(override, bool):
+            raise ValueError("saved_uploads must be a boolean")
+        return override
+
     async def _process_assets(
         self, project: Project, data: dict[str, Any], request: dict[str, Any]
     ) -> None:
         assert_session = self._capture_session()
+        use_saved_uploads = self._use_saved_uploads(data)
 
         async def upload(*args: Any, **kwargs: Any) -> str | None:
             assert_session()
-            content_type = await self._upload_asset(*args, **kwargs)
+            content_type = await self._upload_asset(
+                *args, use_saved_uploads=use_saved_uploads, **kwargs
+            )
             assert_session()
             return content_type
 
@@ -5336,8 +5360,17 @@ class ProjectsApi(EventEmitter):
             self._assets = ReusableUploads(self.client.rest)
         return self._assets
 
-    async def _upload_asset(self, job_id: str, role: str, value: Any, *, media: bool) -> str | None:
+    async def _upload_asset(
+        self,
+        job_id: str,
+        role: str,
+        value: Any,
+        *,
+        media: bool,
+        use_saved_uploads: bool | None = None,
+    ) -> str | None:
         assert_session = self._capture_session()
+        should_use_saved = self._saved_uploads if use_saved_uploads is None else use_saved_uploads
         slot = (
             "audio"
             if role.startswith("referenceAudio")
@@ -5354,12 +5387,13 @@ class ProjectsApi(EventEmitter):
         if encryption is not None:
             body = await encryption.encrypt(body, content_type or "")
             assert_session()
-        bound = await self.assets.try_bind_file(
-            body, content_type, _saved_upload_binding(job_id, role)
-        )
-        assert_session()
-        if bound:
-            return content_type
+        if should_use_saved:
+            bound = await self.assets.try_bind_file(
+                body, content_type, _saved_upload_binding(job_id, role)
+            )
+            assert_session()
+            if bound:
+                return content_type
         if media:
             url = await self.media_upload_url(
                 {"jobId": job_id, "type": role, "contentType": content_type}

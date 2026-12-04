@@ -953,6 +953,19 @@ listing = await sogni.projects.assets.list()  # {"assets": [...], "limits": {...
 await sogni.projects.assets.remove(saved["id"])  # already-bound project inputs stay
 ```
 
+To skip automatic saved uploads and send project media through plain presigned
+uploads (for example on multi-user server workers that do not need the saved
+uploads library), pass `saved_uploads=False` when creating the client or override
+it per project:
+
+```python
+sogni = await SogniClient.create(api_key="...", app_id="my-worker", saved_uploads=False)
+project = await sogni.projects.create(..., saved_uploads=False)
+```
+
+Explicit `sogni.projects.assets.*` calls remain available even when automatic
+saved uploads are disabled.
+
 Older servers and ineligible accounts keep using ordinary project uploads, but
 only when saved storage cannot be prepared; a transfer, checksum or binding
 failure after preparation stops project submission. Saved IDs do not replace file

@@ -18,7 +18,7 @@ from websockets.asyncio.client import connect as websocket_connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.protocol import State
 
-from ._http import request_with_redirects, stream_with_redirects
+from ._http import put_presigned, request_with_redirects, stream_with_redirects
 from .attribution import (
     build_sogni_attribution_headers,
     connection_attribution_query,
@@ -30,7 +30,7 @@ from .errors import ApiError
 from .events import EventEmitter
 from .utils import b64_json_decode, b64_json_encode, drop_none
 
-LIB_VERSION = "5.98.0"
+LIB_VERSION = "5.98.1"
 PROTOCOL_VERSION = "3.0.0"
 SWITCH_CONNECTION = 4015
 # Reconnect backoff for recoverable socket drops. Attempts continue for as long
@@ -312,7 +312,9 @@ class RestClient:
 
     async def put_bytes(self, url: str, data: bytes, *, content_type: str | None = None) -> None:
         headers = {"Content-Type": content_type} if content_type else {}
-        response = await self._client.put(url, content=data, headers=headers, timeout=300)
+        response = await put_presigned(
+            self._client, url, content=data, headers=headers, timeout=300
+        )
         if not response.is_success:
             raise ApiError(
                 response.status_code,
@@ -328,8 +330,8 @@ class RestClient:
 
         No auth headers or cookies are sent and redirects are not followed.
         """
-        response = await self._client.put(
-            url, content=data, headers=headers, timeout=300, follow_redirects=False
+        response = await put_presigned(
+            self._client, url, content=data, headers=headers, timeout=300
         )
         return response.status_code
 

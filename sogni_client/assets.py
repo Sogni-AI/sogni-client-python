@@ -57,6 +57,7 @@ class _AutomaticSaveBlockedError(Exception):
 class _PendingUpload:
     upload: asyncio.Task[dict[str, Any]]
     users: int = 0
+    has_automatic: bool = False
 
 
 @dataclass
@@ -173,39 +174,81 @@ class ReusableUploads:
         if not data or len(data) > MAX_SAVED_UPLOAD_BYTES:
             raise _upload_error(400, "Choose a saved upload no larger than 100 MiB.")
         pending = None
+        key = ""
+        await self._lanes.acquire()
+        owns_lane_for_transfer = False
         try:
-            async with self._lanes:
-                self._assert_session(session)
-                # Recheck queued automatic saves before hashing or probing.
-                if automatic and self._automatic_save_blocked_until > time.monotonic():
-                    raise _AutomaticSaveBlockedError
-                sha256 = (
-                    await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())
-                    if len(data) > 8 * 1024 * 1024
-                    else hashlib.sha256(data).hexdigest()
+            self._assert_session(session)
+            # Recheck queued automatic saves before hashing or probing.
+            if automatic and self._automatic_save_blocked_until > time.monotonic():
+                raise _AutomaticSaveBlockedError
+            sha256 = (
+                await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())
+                if len(data) > 8 * 1024 * 1024
+                else hashlib.sha256(data).hexdigest()
+            )
+            self._assert_session(session)
+            key = f"{sha256}:{content_type}"
+            existing = self._pending.get(key)
+            if existing is not None:
+                pending = existing
+                if automatic:
+                    pending.has_automatic = True
+            else:
+                # Only the caller that initiates the transfer holds a lane until
+                # the upload settles. Duplicate callers joining an in-flight
+                # upload release their lane after hashing so repeated submissions
+                # of one stalled file never wedge both global lanes against
+                # unrelated uploads.
+                lanes = self._lanes
+                task = asyncio.ensure_future(
+                    self._perform_upload(data, sha256, content_type, name, session)
                 )
-                self._assert_session(session)
-                key = f"{sha256}:{content_type}"
-                pending = self._pending.get(key)
-                if pending is None:
-                    pending = _PendingUpload(
-                        asyncio.ensure_future(
-                            self._perform_upload(data, sha256, content_type, name, session)
-                        )
-                    )
-                    self._pending[key] = pending
-                pending.users += 1
-                saved = await asyncio.shield(pending.upload)
+                pending = _PendingUpload(task, has_automatic=automatic)
+
+                def _on_transfer_done(
+                    done_task: asyncio.Task[dict[str, Any]],
+                    entry: _PendingUpload = pending,
+                ) -> None:
+                    try:
+                        if not done_task.cancelled():
+                            error = done_task.exception()
+                            # Record a full-library 409 before waking the next
+                            # queued automatic save so waiters observe the block
+                            # without hashing or probing.
+                            if (
+                                entry.has_automatic
+                                and session == self._session
+                                and isinstance(error, ApiError)
+                                and error in self._preparation_failures
+                                and error.status == 409
+                                and str(error).startswith(_QUOTA_MESSAGE)
+                            ):
+                                self._automatic_save_blocked_until = (
+                                    time.monotonic() + _QUOTA_RETRY_DELAY_SECONDS
+                                )
+                    finally:
+                        lanes.release()
+
+                task.add_done_callback(_on_transfer_done)
+                owns_lane_for_transfer = True
+                self._pending[key] = pending
+            pending.users += 1
+        finally:
+            if not owns_lane_for_transfer:
+                self._lanes.release()
+
+        try:
+            saved = await asyncio.shield(pending.upload)
             # Transfer lanes remain available while the server copies a saved file.
             self._assert_session(session)
             if binding is not None:
                 await self.bind(saved["id"], binding)
             return saved
         finally:
-            if pending is not None:
-                pending.users -= 1
-                if pending.users == 0 and self._pending.get(key) is pending:
-                    del self._pending[key]
+            pending.users -= 1
+            if pending.users == 0 and self._pending.get(key) is pending:
+                del self._pending[key]
 
     async def _perform_upload(
         self, data: bytes, sha256: str, content_type: str, name: str, session: int
@@ -277,7 +320,11 @@ class ReusableUploads:
                 # A full automatic library still permits the ordinary project-upload
                 # path. Avoid hashing and probing every remaining file in the batch;
                 # retry later in case expiry or an explicit removal released space.
-                if error.status == 409 and str(error).startswith(_QUOTA_MESSAGE):
+                if (
+                    session == self._session
+                    and error.status == 409
+                    and str(error).startswith(_QUOTA_MESSAGE)
+                ):
                     self._automatic_save_blocked_until = (
                         time.monotonic() + _QUOTA_RETRY_DELAY_SECONDS
                     )

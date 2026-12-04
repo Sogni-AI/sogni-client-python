@@ -33,7 +33,7 @@ def _keeps_credentials(current: httpx.URL, target: httpx.URL) -> bool:
 
 
 # The client methods this module or the code before it calls.
-_DISPATCH_METHODS = ("build_request", "send", "request", "stream", "get", "post")
+_DISPATCH_METHODS = ("build_request", "send", "request", "stream", "get", "post", "put")
 
 
 def uses_own_dispatch(client: Any) -> bool:
@@ -64,6 +64,29 @@ async def get_with_redirects(client: httpx.AsyncClient, url: str, **kwargs: Any)
     if uses_own_dispatch(client):
         return await client.get(url, **kwargs)
     return await _follow(client, "GET", url, stream=False, **kwargs)
+
+
+async def put_presigned(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    content: bytes,
+    headers: dict[str, str],
+    timeout: float = 300,
+) -> httpx.Response:
+    """PUT raw bytes to a presigned storage URL without client auth, cookies, or redirects."""
+    if uses_own_dispatch(client):
+        return await client.put(
+            url, content=content, headers=headers, timeout=timeout, follow_redirects=False
+        )
+    request = httpx.Request(
+        "PUT",
+        url,
+        content=content,
+        headers=headers,
+        extensions={"timeout": httpx.Timeout(timeout).as_dict()},
+    )
+    return await client.send(request, auth=httpx.Auth(), follow_redirects=False)
 
 
 async def _follow(
