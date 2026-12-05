@@ -836,8 +836,7 @@ class ChatToolsApi:
         **{
             key: value
             for key, value in _IMAGE_SELECTORS.items()
-            if not key.startswith("moss-image")
-            and key not in {"moss-steppe-2x", "ming-image-design"}
+            if not key.startswith("moss-image") and key != "moss-steppe-2x"
         },
         "qwen-lightning": "qwen_image_edit_2511_fp8_lightning",
         "qwen": "qwen_image_edit_2511_fp8",
@@ -967,31 +966,89 @@ class ChatToolsApi:
     }
 
     @staticmethod
-    def _validate_ming_image_tool_inputs(args: dict[str, Any]) -> None:
-        image_inputs = (
-            args.get("sourceImageIndex"),
-            args.get("sourceImageIndices"),
-            args.get("sourceImageUrl"),
-            args.get("source_image_url"),
-            args.get("startingImage"),
-            args.get("starting_image_strength"),
-            args.get("referenceImageIndex"),
-            args.get("referenceImageIndices"),
-            args.get("referenceImage"),
-            args.get("referenceImages"),
-            args.get("referenceImageUrl"),
-            args.get("referenceImageUrls"),
-            args.get("reference_image_url"),
-            args.get("reference_image_urls"),
-            args.get("contextImages"),
-            args.get("contextImageIndices"),
-            args.get("contextImageUrls"),
-            args.get("controlNet"),
-            args.get("mask_image_url"),
-            args.get("markup_image_url"),
-        )
-        if any(len(val) > 0 if isinstance(val, list) else val is not None for val in image_inputs):
-            raise ValueError("Ming Image 0.2 Design takes text only.")
+    def _validate_ming_image_tool_inputs(args: dict[str, Any], mode: str = "generate") -> None:
+        def _has_value(val: Any) -> bool:
+            return len(val) > 0 if isinstance(val, list) else val is not None
+
+        if mode == "generate":
+            image_inputs = (
+                args.get("sourceImageIndex"),
+                args.get("sourceImageIndices"),
+                args.get("sourceImageUrl"),
+                args.get("source_image_url"),
+                args.get("startingImage"),
+                args.get("starting_image_strength"),
+                args.get("referenceImageIndex"),
+                args.get("referenceImageIndices"),
+                args.get("referenceImage"),
+                args.get("referenceImages"),
+                args.get("referenceImageUrl"),
+                args.get("referenceImageUrls"),
+                args.get("reference_image_url"),
+                args.get("reference_image_urls"),
+                args.get("contextImages"),
+                args.get("contextImageIndices"),
+                args.get("contextImageUrls"),
+                args.get("controlNet"),
+                args.get("mask_image_url"),
+                args.get("markup_image_url"),
+            )
+            if any(_has_value(val) for val in image_inputs):
+                raise ValueError(
+                    "Ming Image 0.2 Design generate_image takes text only; "
+                    "use edit_image with 1 reference image to edit."
+                )
+        else:
+            if (
+                args.get("transparentBackground") is True
+                or args.get("transparent_background") is True
+            ):
+                raise ValueError(
+                    "Ming Image 0.2 Design edits are opaque; transparent background is text to image only"
+                )
+            unsupported = (
+                args.get("startingImage"),
+                args.get("starting_image_strength"),
+                args.get("controlNet"),
+                args.get("mask_image_url"),
+                args.get("markup_image_url"),
+            )
+            if any(_has_value(val) for val in unsupported):
+                raise ValueError(
+                    "Ming Image 0.2 Design does not support startingImage, controlNet, masks, or markup."
+                )
+            ref_fields = (
+                args.get("sourceImageIndex"),
+                args.get("sourceImageIndices"),
+                args.get("sourceImageUrl"),
+                args.get("source_image_url"),
+                args.get("referenceImageIndex"),
+                args.get("referenceImageIndices"),
+                args.get("referenceImage"),
+                args.get("referenceImages"),
+                args.get("referenceImageUrl"),
+                args.get("referenceImageUrls"),
+                args.get("reference_image_url"),
+                args.get("reference_image_urls"),
+                args.get("contextImages"),
+                args.get("contextImageIndices"),
+                args.get("contextImageUrls"),
+            )
+            ref_count = sum(
+                len(val) if isinstance(val, list) else (1 if val is not None else 0)
+                for val in ref_fields
+            )
+            if ref_count > 1:
+                raise ValueError("Ming Image 0.2 Design accepts at most 1 non-empty context image.")
+            if (
+                args.get("negative_prompt")
+                or args.get("negativePrompt")
+                or _has_value(args.get("loras"))
+                or _has_value(args.get("loraStrengths"))
+            ):
+                raise ValueError(
+                    "Ming Image 0.2 Design does not support negative prompts or LoRAs."
+                )
         width = args.get("width")
         height = args.get("height")
         _validate_ming_image_size(
@@ -1184,7 +1241,9 @@ class ChatToolsApi:
                     project_params[target] = args[source]
             if media == "image":
                 if model_id == MING_IMAGE_DESIGN_MODEL_ID:
-                    self._validate_ming_image_tool_inputs(args)
+                    self._validate_ming_image_tool_inputs(
+                        args, mode="edit" if name == "edit_image" else "generate"
+                    )
                 # Mirrors sogni-client's applyHostedImageOptions (5.41.0).
                 quality = args.get("gpt_image_quality", args.get("gptImageQuality"))
                 if isinstance(quality, str) and quality.strip():

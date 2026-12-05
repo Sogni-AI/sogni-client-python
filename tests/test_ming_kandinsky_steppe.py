@@ -87,12 +87,38 @@ def test_ming_image_design_fixed_recipe_and_transparency() -> None:
     assert "negativePrompt" not in frame
     assert msg["transparentBackground"] is True
 
+    # Single-image opaque edit succeeds and sets hasContextImage1 without transparentBackground.
+    edit_msg = create_job_request_message(
+        "ming-edit",
+        {
+            "type": "image",
+            "modelId": MING_IMAGE_DESIGN_MODEL_ID,
+            "positivePrompt": "Update the poster title to CAFÉ",
+            "width": 1024,
+            "height": 1024,
+            "contextImages": [b"png"],
+        },
+        _image_options(),
+    )
+    edit_frame = edit_msg["keyFrames"][0]
+    assert edit_frame["hasContextImage1"] is True
+    assert edit_frame["hasContextImage2"] is False
+    assert edit_frame["steps"] == 12
+    assert edit_frame["guidanceScale"] == 1
+    assert "transparentBackground" not in edit_msg
+
 
 @pytest.mark.parametrize(
     ("bad_params", "match"),
     [
-        ({"startingImage": b"png"}, "takes text only"),
-        ({"contextImages": [b"png"]}, "takes text only"),
+        ({"startingImage": b"png"}, "startingImage or controlNet"),
+        ({"controlNet": {"name": "canny"}}, "startingImage or controlNet"),
+        ({"contextImages": [b"png", b"png2"]}, "at most 1 non-empty context image"),
+        ({"contextImages": [None]}, "at most 1 non-empty context image"),
+        (
+            {"contextImages": [b"png"], "transparentBackground": True},
+            "Ming Image 0.2 Design edits are opaque; transparent background is text to image only",
+        ),
         ({"negativePrompt": "blurry"}, "negative prompts or LoRAs"),
         ({"loras": ["style"]}, "negative prompts or LoRAs"),
         ({"steps": 20}, "exactly 12 steps"),
@@ -135,6 +161,34 @@ async def test_ming_image_design_estimate_cost_uses_fixed_v3_recipe() -> None:
         path
         == f"/api/v3/job/estimate/spark/fast/{MING_IMAGE_DESIGN_MODEL_ID}/1/12/0/0/0/1024/768/1/euler/0"
     )
+
+    await api.estimate_cost(
+        network="fast",
+        model=MING_IMAGE_DESIGN_MODEL_ID,
+        image_count=1,
+        step_count=12,
+        preview_count=0,
+        width=1024,
+        height=768,
+        context_images=1,
+    )
+    path_edit, _ = client.socket.get.await_args.args
+    assert (
+        path_edit
+        == f"/api/v3/job/estimate/spark/fast/{MING_IMAGE_DESIGN_MODEL_ID}/1/12/0/0/0/1024/768/1/euler/1"
+    )
+
+    with pytest.raises(ValueError, match="at most 1 non-empty context image"):
+        await api.estimate_cost(
+            network="fast",
+            model=MING_IMAGE_DESIGN_MODEL_ID,
+            image_count=1,
+            step_count=12,
+            preview_count=0,
+            width=1024,
+            height=768,
+            context_images=2,
+        )
 
     with pytest.raises(ValueError, match="aligned to 16"):
         await api.estimate_cost(
@@ -406,7 +460,7 @@ async def test_chat_tools_keeps_ming_steppe_kandinsky_opt_in() -> None:
     assert submitted[-1]["modelId"] == MING_IMAGE_DESIGN_MODEL_ID
     assert submitted[-1]["transparentBackground"] is True
 
-    # Ming refuses image inputs in ChatTools.
+    # Ming refuses image inputs on generate_image in ChatTools.
     res3 = await tools.execute(
         {
             "id": "tc-3",
@@ -424,6 +478,66 @@ async def test_chat_tools_keeps_ming_steppe_kandinsky_opt_in() -> None:
     )
     assert res3["success"] is False
     assert "takes text only" in res3["content"]
+
+    # Ming edit_image allows 1 reference image and refuses transparency or 2+ images.
+    res_edit = await tools.execute(
+        {
+            "id": "tc-edit-1",
+            "function": {
+                "name": "edit_image",
+                "arguments": json.dumps(
+                    {
+                        "prompt": "Change the banner to navy blue",
+                        "model": "ming-image-design",
+                        "sourceImageIndex": 0,
+                    }
+                ),
+            },
+        }
+    )
+    assert res_edit["success"] is True
+    assert submitted[-1]["modelId"] == MING_IMAGE_DESIGN_MODEL_ID
+
+    res_edit_alpha = await tools.execute(
+        {
+            "id": "tc-edit-2",
+            "function": {
+                "name": "edit_image",
+                "arguments": json.dumps(
+                    {
+                        "prompt": "Make background transparent",
+                        "model": "ming-image-design",
+                        "sourceImageIndex": 0,
+                        "transparentBackground": True,
+                    }
+                ),
+            },
+        }
+    )
+    assert res_edit_alpha["success"] is False
+    assert (
+        "Ming Image 0.2 Design edits are opaque; transparent background is text to image only"
+        in res_edit_alpha["content"]
+    )
+
+    res_edit_two = await tools.execute(
+        {
+            "id": "tc-edit-3",
+            "function": {
+                "name": "edit_image",
+                "arguments": json.dumps(
+                    {
+                        "prompt": "Combine two posters",
+                        "model": "ming-image-design",
+                        "sourceImageIndex": 0,
+                        "referenceImageIndices": [1],
+                    }
+                ),
+            },
+        }
+    )
+    assert res_edit_two["success"] is False
+    assert "at most 1 non-empty context image" in res_edit_two["content"]
 
     # Explicit moss-steppe-2x resolves cleanly.
     res4 = await tools.execute(

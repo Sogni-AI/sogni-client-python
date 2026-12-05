@@ -1005,12 +1005,22 @@ def _validate_ming_image_size(
 
 
 def _validate_ming_image_options(params: dict[str, Any]) -> None:
-    if (
-        params.get("startingImage")
-        or _js_length(params.get("contextImages"))
-        or params.get("controlNet")
+    if params.get("startingImage") or params.get("controlNet"):
+        raise ValueError(
+            "Ming Image 0.2 Design does not support startingImage or controlNet; "
+            "pass up to 1 contextImage to edit."
+        )
+    context_images = params.get("contextImages")
+    if context_images is not None and (
+        not isinstance(context_images, list)
+        or len(context_images) > 1
+        or any(not image for image in context_images)
     ):
-        raise ValueError("Ming Image 0.2 Design takes text only.")
+        raise ValueError("Ming Image 0.2 Design accepts at most 1 non-empty context image.")
+    if params.get("transparentBackground") is True and _js_length(context_images) > 0:
+        raise ValueError(
+            "Ming Image 0.2 Design edits are opaque; transparent background is text to image only"
+        )
     if params.get("negativePrompt") or params.get("loras") or params.get("loraStrengths"):
         raise ValueError("Ming Image 0.2 Design does not support negative prompts or LoRAs.")
     if params.get("steps") is not None and params["steps"] != MING_IMAGE_DESIGN_RECIPE["steps"]:
@@ -5252,7 +5262,11 @@ class ProjectsApi(EventEmitter):
             ]
             contexts = data.get("contextImages") or []
             max_context = (
-                16
+                1
+                if data["modelId"] == MING_IMAGE_DESIGN_MODEL_ID
+                else 0
+                if data["modelId"] == MING_LAYER_MODEL_ID
+                else 16
                 if is_gpt_image_model(data["modelId"])
                 else 10
                 if data["modelId"] == FLUX3_IMAGE_KLEIN_MODEL_ID
@@ -6973,6 +6987,14 @@ class ProjectsApi(EventEmitter):
             if not (data.get("width") and data.get("height")):
                 data.update(width=0, height=0)
         if is_ming_design:
+            context_count = data.get("contextImages")
+            if context_count is not None and (
+                isinstance(context_count, bool)
+                or not isinstance(context_count, int)
+                or context_count < 0
+                or context_count > 1
+            ):
+                raise ValueError("Ming Image 0.2 Design accepts at most 1 non-empty context image.")
             _validate_ming_image_size(
                 width=data.get("width"),
                 height=data.get("height"),
