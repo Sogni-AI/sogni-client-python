@@ -355,6 +355,8 @@ _MINIMAX_H3_EXTEND_MODEL_IDS = frozenset(
         "minimax-h3-fl2va-fp8_t2v_balanced",
         "minimax-h3-fastvideo-int8_t2v_turbo",
         "minimax-h3-fastvideo-int8_t2v_turbo_2stage",
+        "minimax-h3-prism-int8_r2v",
+        "minimax-h3-prism-int8_r2v_2stage",
     }
 )
 
@@ -362,11 +364,17 @@ _MINIMAX_H3_EXTEND_MODEL_IDS = frozenset(
 def is_minimax_h3_extend_model(model_id: str) -> bool:
     """A MiniMax H3 model that extends a video carried in ``referenceVideo``.
 
-    Standard, Balanced and FastH3 text-to-video and FastH3 two-stage. The clip
-    continues the source from its last 22 frames and their audio. LightX2V Turbo
-    (``minimax-h3-fl2va-fp8_t2v_turbo``) does not: it lost the source a few
-    frames after the join in testing. Mirrors the TypeScript
-    ``isMinimaxH3ExtendModel``.
+    Standard, Balanced and FastH3 text-to-video, FastH3 two-stage, and Prism
+    (``minimax-h3-prism-int8_r2v`` and ``minimax-h3-prism-int8_r2v_2stage``).
+    The clip continues the source from its last 22 frames and their audio.
+    LightX2V Turbo (``minimax-h3-fl2va-fp8_t2v_turbo``) does not: it lost the
+    source a few frames after the join in testing.
+
+    On Prism, callers opt into extension by supplying ``extendOutput``
+    (``'extended'`` or ``'continuation'``) alongside ``referenceVideo``;
+    omitting ``extendOutput`` keeps ``referenceVideo`` on the numbered R2V
+    ``referenceVideo1`` slot so existing Prism R2V callers remain unchanged.
+    Mirrors the TypeScript ``isMinimaxH3ExtendModel``.
     """
 
     return model_id in _MINIMAX_H3_EXTEND_MODEL_IDS

@@ -4250,6 +4250,334 @@ async def test_minimax_h3_extension_estimate_carries_the_video_input_flag() -> N
     assert sent == [(plain, {"hasVideoInput": 1}), (plain, {})]
 
 
+_H3_PRISM_EXTEND_IDS = (
+    "minimax-h3-prism-int8_r2v",
+    "minimax-h3-prism-int8_r2v_2stage",
+)
+
+
+def _h3_prism_extend_frame(model_id: str, **changes: Any) -> dict[str, Any]:
+    return _h3_extend_frame(
+        modelId=model_id,
+        steps=8,
+        disableNSFWFilter=True,
+        **changes,
+    )
+
+
+def test_minimax_h3_prism_extend_wire_shape_and_validation() -> None:
+    wav = b"RIFF$\x00\x00\x00WAVEfmt "
+    # Non-Prism R2V models still do not extend.
+    for model_id in (
+        "minimax-h3-ref2va-fp8_r2v_balanced",
+        "minimax-h3-ref2va-fp8_r2v_turbo",
+        "minimax-h3-fastvideo-omni-int8_r2v_turbo",
+    ):
+        assert not is_minimax_h3_extend_model(model_id), model_id
+
+    # T2V extend continues refusing other uploads alongside referenceVideo.
+    with pytest.raises(ApiError, match="contextImages is supported only by MiniMax H3 r2v"):
+        _h3_extend_frame(referenceVideo=MP4, contextImages=[PNG])
+    with pytest.raises(ApiError, match="t2v workflow does not support referenceAudio"):
+        _h3_extend_frame(referenceVideo=MP4, referenceAudio=MP3)
+    with pytest.raises(ApiError, match="t2v workflow does not support referenceImage"):
+        _h3_extend_frame(referenceVideo=MP4, referenceImage=PNG)
+
+    for model_id in _H3_PRISM_EXTEND_IDS:
+        assert is_minimax_h3_extend_model(model_id), model_id
+        assert _video_asset_requirements(model_id)["referenceVideo"] == "optional"
+
+        # Source-only Prism extend in both delivery modes.
+        for extend_output in ("extended", "continuation"):
+            frame = _h3_prism_extend_frame(model_id, referenceVideo=MP4, extendOutput=extend_output)
+            assert frame["hasReferenceVideo"] is True
+            assert frame["extendOutput"] == extend_output
+            assert [k for k in frame if re.match(r"^hasReferenceVideo\d", k)] == []
+
+        # Prism extend with contextImages (1..9), referenceAudio/referenceAudios (1..3), and loras.
+        rich = _h3_prism_extend_frame(
+            model_id,
+            referenceVideo=MP4,
+            extendOutput="continuation",
+            contextImages=[PNG] * 9,
+            referenceAudio=MP3,
+            referenceAudios=[wav, MP3],
+            loras=["h3-realism-people-t2v-i2v-r2v"],
+            loraStrengths=[0.8],
+            referenceVideoCompression="none",
+            keyframes=[],
+            referenceVideos=[],
+        )
+        assert rich["hasReferenceVideo"] is True
+        assert rich["extendOutput"] == "continuation"
+        assert "hasReferenceImage" not in rich
+        assert "hasReferenceAudio" not in rich
+        assert [k for k in rich if re.match(r"^hasReferenceVideo\d", k)] == []
+        for idx in range(1, 10):
+            assert rich[f"hasContextImage{idx}"] is True
+        for idx in range(1, 4):
+            assert rich[f"hasReferenceAudio{idx}"] is True
+        assert rich["loras"] == ["h3-realism-people-t2v-i2v-r2v"]
+        assert rich["loraStrengths"] == [0.8]
+
+        # Refusals on Prism extend.
+        for missing_source in (
+            {"extendOutput": "continuation"},
+            {"referenceImage": PNG, "extendOutput": "extended"},
+            {"referenceVideos": [MP4], "extendOutput": "extended"},
+        ):
+            with pytest.raises(ApiError) as caught:
+                _h3_prism_extend_frame(model_id, **missing_source)
+            assert str(caught.value) == _H3_EXTEND_ONLY
+
+        with pytest.raises(ApiError) as caught:
+            _h3_prism_extend_frame(model_id, referenceVideo=MP4, extendOutput="both")
+        assert str(caught.value) == _H3_EXTEND_VALUES
+
+        for bad_params, pattern in (
+            (
+                {"referenceImage": PNG},
+                "MiniMax H3 Prism video extension does not support referenceImage",
+            ),
+            (
+                {"referenceImageEnd": PNG},
+                "MiniMax H3 Prism video extension does not support referenceImageEnd",
+            ),
+            (
+                {"referenceVideos": [MP4]},
+                "MiniMax H3 Prism video extension does not support numbered referenceVideos",
+            ),
+            (
+                {"referenceVideoDurations": [5]},
+                "MiniMax H3 Prism video extension does not support referenceVideoDurations",
+            ),
+            (
+                {"keyframes": [{"image": PNG, "frameIndex": 72}]},
+                "MiniMax H3 Prism video extension does not support keyframes",
+            ),
+            (
+                {"keyframeImages": [PNG]},
+                "MiniMax H3 Prism video extension does not support keyframes",
+            ),
+            (
+                {"keyframeFrameIndices": [72]},
+                "MiniMax H3 Prism video extension does not support keyframes",
+            ),
+            (
+                {"contextImages": [PNG] * 10},
+                "at most 9 uploaded reference images",
+            ),
+            (
+                {"referenceAudio": MP3, "referenceAudios": [wav, MP3, wav]},
+                "at most 3 uploaded reference audios",
+            ),
+            (
+                {"referenceImageUrls": ["https://example.com/a.png"]},
+                "MiniMax H3 r2v does not accept referenceImageUrls",
+            ),
+            (
+                {"referenceAudioIdentity": MP3},
+                "r2v workflow does not support referenceAudioIdentity",
+            ),
+        ):
+            with pytest.raises(ApiError, match=pattern):
+                _h3_prism_extend_frame(
+                    model_id,
+                    referenceVideo=MP4,
+                    extendOutput="extended",
+                    **bad_params,
+                )
+
+        with pytest.raises(ValueError, match="VPack requires an uploaded reference video"):
+            _h3_prism_extend_frame(
+                model_id,
+                referenceVideo=MP4,
+                extendOutput="extended",
+                referenceVideoCompression="vpack",
+            )
+
+        # Non-extend Prism R2V (extendOutput omitted) stays 100% unchanged.
+        r2v_plain = _h3_prism_extend_frame(
+            model_id,
+            referenceVideo=MP4,
+            referenceImage=PNG,
+            contextImages=[PNG],
+            referenceVideos=[MP4],
+            referenceVideoDurations=[5, 4],
+            keyframes=[{"image": PNG, "frameIndex": 72}],
+            **(
+                {"referenceVideoCompression": "vpack"}
+                if model_id == "minimax-h3-prism-int8_r2v"
+                else {}
+            ),
+        )
+        assert "hasReferenceVideo" not in r2v_plain
+        assert r2v_plain["hasReferenceVideo1"] is True
+        assert r2v_plain["hasReferenceVideo2"] is True
+        assert r2v_plain["referenceVideo1DurationSeconds"] == 5
+        assert r2v_plain["referenceVideo2DurationSeconds"] == 4
+        assert r2v_plain["hasReferenceImage"] is True
+        assert r2v_plain["hasContextImage2"] is True
+        assert r2v_plain["hasKeyframeImage1"] is True
+        assert r2v_plain["keyframeFrameIndices"] == [72]
+        assert "extendOutput" not in r2v_plain
+        if model_id == "minimax-h3-prism-int8_r2v":
+            assert r2v_plain["referenceVideoCompression"] == "vpack"
+
+
+async def test_minimax_h3_prism_extend_uploads_unnumbered_video_alongside_context_and_audio() -> (
+    None
+):
+    wav = b"RIFF$\x00\x00\x00WAVEfmt "
+    client, keyframe = await _create_keyframe_project(
+        ["ctx1", "ctx2", "aud1", "aud2", "src"],
+        type="video",
+        model_id="minimax-h3-prism-int8_r2v",
+        positive_prompt="The scene continues smoothly.",
+        number_of_media=1,
+        frames=141,
+        width=1344,
+        height=768,
+        steps=8,
+        disable_nsfw_filter=True,
+        reference_video=MP4,
+        extend_output="continuation",
+        context_images=[PNG + b"1", PNG + b"2"],
+        reference_audio=MP3,
+        reference_audios=[wav],
+    )
+    assert _upload_types(client) == [
+        "contextImage1",
+        "contextImage2",
+        "referenceAudio1",
+        "referenceAudio2",
+        "referenceVideo",
+    ]
+    assert _upload_bodies(client) == [PNG + b"1", PNG + b"2", MP3, wav, MP4]
+    assert keyframe["hasReferenceVideo"] is True
+    assert "hasReferenceVideo1" not in keyframe
+    assert keyframe["referenceVideoContentType"] == "video/mp4"
+    assert "referenceVideo1ContentType" not in keyframe
+    assert keyframe["hasContextImage1"] is True
+    assert keyframe["hasContextImage2"] is True
+    assert keyframe["hasReferenceAudio1"] is True
+    assert keyframe["hasReferenceAudio2"] is True
+    assert keyframe["referenceAudio1ContentType"] == "audio/mpeg"
+    assert keyframe["referenceAudio2ContentType"] == "audio/wav"
+    assert keyframe["extendOutput"] == "continuation"
+
+    # Non-extend Prism R2V (no extend_output) continues uploading numbered referenceVideo1.
+    r2v_client, r2v_keyframe = await _create_keyframe_project(
+        ["refvid1"],
+        type="video",
+        model_id="minimax-h3-prism-int8_r2v",
+        positive_prompt="Follow <Video 1>.",
+        number_of_media=1,
+        frames=141,
+        width=1344,
+        height=768,
+        steps=8,
+        disable_nsfw_filter=True,
+        reference_video=MP4,
+    )
+    assert _upload_types(r2v_client) == ["referenceVideo1"]
+    assert r2v_keyframe["hasReferenceVideo1"] is True
+    assert "hasReferenceVideo" not in r2v_keyframe
+    assert r2v_keyframe["referenceVideo1ContentType"] == "video/mp4"
+    assert "referenceVideoContentType" not in r2v_keyframe
+
+
+async def test_minimax_h3_prism_extend_estimate_carries_video_input_without_double_counting() -> (
+    None
+):
+    quote = {
+        "quote": {
+            "project": {
+                "costInToken": "1",
+                "costInUSD": "0.01",
+                "costInSpark": "2",
+                "costInSogni": "3",
+            }
+        }
+    }
+
+    class QuoteSocket(FakeSocket):
+        async def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+            self.get_calls.append((path, params))
+            return quote
+
+    client = FakeClient()
+    client.socket = QuoteSocket()
+    api = ProjectsApi(client)
+    base = {
+        "tokenType": "spark",
+        "width": 1344,
+        "height": 768,
+        "frames": 141,
+        "fps": 24,
+        "steps": 8,
+        "numberOfMedia": 1,
+    }
+    await api.estimate_video_cost(
+        {
+            **base,
+            "model": "minimax-h3-prism-int8_r2v",
+            "reference_video": MP4,
+            "extend_output": "extended",
+            "reference_image_count": 3,
+        }
+    )
+    await api.estimate_video_cost(
+        {
+            **base,
+            "model": "minimax-h3-prism-int8_r2v_2stage",
+            "reference_video": MP4,
+            "extend_output": "continuation",
+            "reference_image_count": 2,
+        }
+    )
+    await api.estimate_video_cost(
+        {
+            **base,
+            "model": "minimax-h3-prism-int8_r2v",
+            "has_video_input": True,
+            "reference_image_count": 2,
+        }
+    )
+    # Non-extend Prism R2V quote (no extend_output) must not set hasVideoInput=1.
+    await api.estimate_video_cost(
+        {
+            **base,
+            "model": "minimax-h3-prism-int8_r2v",
+            "reference_video": MP4,
+            "reference_image_count": 2,
+            "reference_video_count": 1,
+            "reference_video_duration_seconds": 5,
+        }
+    )
+    sent = [
+        (path, {key: value for key, value in (query or {}).items() if value is not None})
+        for path, query in client.socket.get_calls
+    ]
+    prism_path = "/api/v1/job-video/estimate/spark/minimax-h3-prism-int8_r2v/1344/768/141/24/8/1"
+    prism_2stage_path = (
+        "/api/v1/job-video/estimate/spark/minimax-h3-prism-int8_r2v_2stage/1344/768/141/24/8/1"
+    )
+    assert sent == [
+        (prism_path, {"hasVideoInput": 1, "referenceImageCount": 3}),
+        (prism_2stage_path, {"hasVideoInput": 1, "referenceImageCount": 2}),
+        (prism_path, {"hasVideoInput": 1, "referenceImageCount": 2}),
+        (
+            prism_path,
+            {
+                "referenceImageCount": 2,
+                "referenceVideoCount": 1,
+                "referenceVideoDurationSeconds": 5,
+            },
+        ),
+    ]
+
+
 def test_cost_estimates_carry_live_benchmark_seconds_only_when_the_server_has_samples() -> None:
     quote = {
         "quote": {

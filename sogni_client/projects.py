@@ -1326,6 +1326,36 @@ def _describe_keyframe_value(value: Any) -> str:
     return "an object"
 
 
+def _is_minimax_h3_prism_extend_request(params: dict[str, Any]) -> bool:
+    """True when a MiniMax H3 Prism request opts into video extension.
+
+    Requires ``referenceVideo`` alongside an explicit ``extendOutput`` so
+    existing Prism R2V callers passing bare ``referenceVideo`` keep the
+    numbered ``referenceVideo1`` slot unchanged. Mirrors the TypeScript
+    ``isMinimaxH3PrismExtendRequest``.
+    """
+
+    return (
+        is_minimax_h3_prism_model(params["modelId"])
+        and bool(params.get("referenceVideo"))
+        and params.get("extendOutput") is not None
+    )
+
+
+def _validate_h3_extend_output(params: dict[str, Any]) -> None:
+    extend_output = params.get("extendOutput")
+    if extend_output is None:
+        return
+    if not params.get("referenceVideo") or not is_minimax_h3_extend_model(params["modelId"]):
+        raise _api_error(
+            "extendOutput applies only to a MiniMax H3 video extension: a referenceVideo on a model that extends (isMinimaxH3ExtendModel)."
+        )
+    if extend_output not in _MINIMAX_H3_EXTEND_OUTPUTS:
+        raise _api_error(
+            "extendOutput must be 'extended' (the source and the new footage as one video) or 'continuation' (the new footage alone)."
+        )
+
+
 def _validate_video_keyframes(params: dict[str, Any]) -> None:
     """MiniMax H3 intermediate ``keyframes`` shape check.
 
@@ -1340,6 +1370,8 @@ def _validate_video_keyframes(params: dict[str, Any]) -> None:
     keyframes = params.get("keyframes")
     if keyframes is None or (isinstance(keyframes, list) and not keyframes):
         return
+    if _is_minimax_h3_prism_extend_request(params):
+        raise _api_error("MiniMax H3 Prism video extension does not support keyframes.")
     if not is_minimax_h3_keyframe_model(params["modelId"]):
         raise _api_error(
             "keyframes is supported only by the MiniMax H3 image-to-video, first/last-frame, "
@@ -1643,6 +1675,41 @@ def _validate_h3_references(params: dict[str, Any]) -> None:
             raise _api_error(
                 f"MiniMax H3 r2v does not accept {field}; pass files through the Sogni asset upload fields instead."
             )
+    if _is_minimax_h3_prism_extend_request(params):
+        if params.get("referenceImage"):
+            raise _api_error(
+                "MiniMax H3 Prism video extension does not support referenceImage; pass reference images via contextImages instead."
+            )
+        if params.get("referenceImageEnd"):
+            raise _api_error("MiniMax H3 Prism video extension does not support referenceImageEnd.")
+        if params.get("referenceVideos"):
+            raise _api_error(
+                "MiniMax H3 Prism video extension does not support numbered referenceVideos alongside the extension source video."
+            )
+        if params.get("referenceVideoDurations") is not None:
+            raise _api_error(
+                "MiniMax H3 Prism video extension does not support referenceVideoDurations."
+            )
+        for keyframe_field in ("keyframes", "keyframeImages", "keyframeFrameIndices"):
+            value = params.get(keyframe_field)
+            has_keyframe_input = (
+                len(value) > 0
+                if isinstance(value, (list, tuple))
+                else value is not None and value is not False
+            )
+            if has_keyframe_input:
+                raise _api_error("MiniMax H3 Prism video extension does not support keyframes.")
+        images = len(params.get("contextImages") or [])
+        audios = len(_media_slots(params.get("referenceAudio"), params.get("referenceAudios")))
+        if images > _MINIMAX_H3_MAX_REFERENCE_IMAGES:
+            raise _api_error(
+                f"MiniMax H3 r2v supports at most {_MINIMAX_H3_MAX_REFERENCE_IMAGES} uploaded reference images (got {images})."
+            )
+        if audios > _MINIMAX_H3_MAX_REFERENCE_AUDIOS:
+            raise _api_error(
+                f"MiniMax H3 r2v supports at most {_MINIMAX_H3_MAX_REFERENCE_AUDIOS} uploaded reference audios (got {audios})."
+            )
+        return
     images = bool(params.get("referenceImage")) + len(params.get("contextImages") or [])
     videos = len(_media_slots(params.get("referenceVideo"), params.get("referenceVideos")))
     audios = len(_media_slots(params.get("referenceAudio"), params.get("referenceAudios")))
@@ -1883,6 +1950,7 @@ def _validate_video_assets(params: dict[str, Any]) -> None:
     _validate_video_export_options(params)
     _validate_seedance_draft_fields(params)
     _validate_seedance_draft_finalize(params)
+    _validate_h3_extend_output(params)
     for field in ("contextImages", "referenceVideos", "referenceAudios"):
         value = params.get(field)
         if value is not None and (not isinstance(value, list) or any(not item for item in value)):
@@ -2973,6 +3041,7 @@ def create_job_request_message(
         if is_upscale:
             upscale_resolution, upscale_frames = _validate_video_upscale_params(params)
         _validate_h3_params(params)
+        prism_extend = _is_minimax_h3_prism_extend_request(params)
         compression = params.get("referenceVideoCompression")
         if compression is not None:
             if compression not in ("none", "vpack"):
@@ -2981,6 +3050,7 @@ def create_job_request_message(
                 if (
                     not is_minimax_h3_reference_model(params["modelId"])
                     or params["modelId"].endswith("_2stage")
+                    or prism_extend
                     or not _media_slots(params.get("referenceVideo"), params.get("referenceVideos"))
                 ):
                     raise ValueError(
@@ -2998,15 +3068,18 @@ def create_job_request_message(
                 params.get("referenceAudio"), params.get("referenceAudios")
             ):
                 keyframe[f"hasReferenceAudio{slot}"] = True
-            for slot, _value in _media_slots(
-                params.get("referenceVideo"), params.get("referenceVideos")
-            ):
-                keyframe[f"hasReferenceVideo{slot}"] = True
-                # Duration hints are optional; Socket probes the uploaded media
-                # and overwrites any claim, so only forward what the caller gave.
-                durations = params.get("referenceVideoDurations") or []
-                if slot - 1 < len(durations):
-                    keyframe[f"referenceVideo{slot}DurationSeconds"] = durations[slot - 1]
+            if prism_extend:
+                keyframe["hasReferenceVideo"] = True
+            else:
+                for slot, _value in _media_slots(
+                    params.get("referenceVideo"), params.get("referenceVideos")
+                ):
+                    keyframe[f"hasReferenceVideo{slot}"] = True
+                    # Duration hints are optional; Socket probes the uploaded media
+                    # and overwrites any claim, so only forward what the caller gave.
+                    durations = params.get("referenceVideoDurations") or []
+                    if slot - 1 < len(durations):
+                        keyframe[f"referenceVideo{slot}DurationSeconds"] = durations[slot - 1]
         else:
             if params.get("referenceAudio"):
                 keyframe["hasReferenceAudio"] = True
@@ -3035,16 +3108,7 @@ def create_job_request_message(
         # source on a model that extends.
         extend_output = params.get("extendOutput")
         if extend_output is not None:
-            if not params.get("referenceVideo") or not is_minimax_h3_extend_model(
-                params["modelId"]
-            ):
-                raise _api_error(
-                    "extendOutput applies only to a MiniMax H3 video extension: a referenceVideo on a model that extends (isMinimaxH3ExtendModel)."
-                )
-            if extend_output not in _MINIMAX_H3_EXTEND_OUTPUTS:
-                raise _api_error(
-                    "extendOutput must be 'extended' (the source and the new footage as one video) or 'continuation' (the new footage alone)."
-                )
+            _validate_h3_extend_output(params)
             keyframe["extendOutput"] = extend_output
         if params.get("watermark") is not None and not is_wan3_model(params["modelId"]):
             keyframe["watermark"] = params["watermark"]
@@ -5294,6 +5358,7 @@ class ProjectsApi(EventEmitter):
                     await upload(project.id, role, value, media=media)
         elif data["type"] == "video":
             h3_reference = is_minimax_h3_reference_model(data["modelId"])
+            prism_extend = _is_minimax_h3_prism_extend_request(data)
             if data.get("referenceImage") and data["referenceImage"] is not True:
                 content_type = await upload(
                     project.id, "referenceImage", data["referenceImage"], media=False
@@ -5315,10 +5380,15 @@ class ProjectsApi(EventEmitter):
                 )
                 request["keyFrames"][0]["referenceImageEndContentType"] = content_type
             if h3_reference:
-                for media_name, single_name, plural_name in (
-                    ("referenceAudio", "referenceAudio", "referenceAudios"),
-                    ("referenceVideo", "referenceVideo", "referenceVideos"),
-                ):
+                numbered_media = (
+                    (("referenceAudio", "referenceAudio", "referenceAudios"),)
+                    if prism_extend
+                    else (
+                        ("referenceAudio", "referenceAudio", "referenceAudios"),
+                        ("referenceVideo", "referenceVideo", "referenceVideos"),
+                    )
+                )
+                for media_name, single_name, plural_name in numbered_media:
                     for slot, value in _media_slots(data.get(single_name), data.get(plural_name)):
                         if value is True:
                             continue
@@ -5331,7 +5401,9 @@ class ProjectsApi(EventEmitter):
                 ("referenceVideo", True),
                 ("referenceMask", False),
             ):
-                if h3_reference and role in {"referenceAudio", "referenceVideo"}:
+                if h3_reference and (
+                    role == "referenceAudio" or (role == "referenceVideo" and not prism_extend)
+                ):
                     continue
                 value = data.get(role)
                 if (
@@ -7145,10 +7217,14 @@ class ProjectsApi(EventEmitter):
             path.extend([data["steps"], count])
         elif count != 1:
             path.extend([0, count])
+        is_prism_estimate = is_minimax_h3_prism_model(data["model"])
         has_video = (
-            data.get("hasVideoInput")
-            or data.get("referenceVideo")
-            or data.get("referenceVideoUrls")
+            bool(data.get("hasVideoInput"))
+            or (
+                bool(data.get("referenceVideo"))
+                and (not is_prism_estimate or data.get("extendOutput") is not None)
+            )
+            or bool(data.get("referenceVideoUrls"))
         )
         # Video upscale source geometry is only meaningful as a pair.
         source_size = (
