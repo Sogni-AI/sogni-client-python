@@ -103,7 +103,7 @@
       "executionMode": "direct",
       "hostedToolName": "generate_video",
       "sdkToolName": "generate_video",
-      "hostedSchemaSha256": "e665f56a599b50873b43010f43413ca8355fc45b8c40e4b693a3787e20ca45e8",
+      "hostedSchemaSha256": "0e382205adb4b534c6c60a4703835a2d97c73b9580ffc8fc07002b93559fc128",
       "hostedRequired": [
         "prompt"
       ],
@@ -132,7 +132,8 @@
         "loraStrengths",
         "outputFormat",
         "returnLastFrame",
-        "referenceVideoCompression"
+        "referenceVideoCompression",
+        "referenceTaskType"
       ],
       "argumentAliasTargets": [
         "prompt",
@@ -155,7 +156,7 @@
       "executionMode": "direct",
       "hostedToolName": "animate_photo",
       "sdkToolName": "animate_photo",
-      "hostedSchemaSha256": "a073c207e42089c761b8a4991a6e49766de6da89dd5382974cca00ed298c946f",
+      "hostedSchemaSha256": "ec86abe6bd7dbea54db6ec9bab681ad68c16011da8c9a965819ad8d75e0f2067",
       "hostedRequired": [
         "prompt"
       ],
@@ -180,7 +181,9 @@
         "endImageIndices",
         "voicePersonaName",
         "loras",
-        "loraStrengths"
+        "loraStrengths",
+        "outputFormat",
+        "returnLastFrame"
       ],
       "argumentAliasTargets": [
         "prompt",
@@ -204,7 +207,7 @@
       "executionMode": "direct",
       "hostedToolName": "sound_to_video",
       "sdkToolName": "sound_to_video",
-      "hostedSchemaSha256": "c38e148913768924058e18b910eb8b1e160014938e5e7fb809d5a23b11ae9c9e",
+      "hostedSchemaSha256": "88eea85541f359de90a92d18c506bdb6d5792485e2d6f00ec66c0737b788fc29",
       "hostedRequired": [
         "prompt"
       ],
@@ -250,7 +253,7 @@
       "executionMode": "direct",
       "hostedToolName": "video_to_video",
       "sdkToolName": "video_to_video",
-      "hostedSchemaSha256": "dd7ef8ea9102b20d489e5b8c70205076467dfd84402e75ad40d17c498a3f14f5",
+      "hostedSchemaSha256": "f1758b6f81099e926b9f0f1d172419ad525ff22f122bcc8603bd3182f1e93534",
       "hostedRequired": [
         "prompt"
       ],

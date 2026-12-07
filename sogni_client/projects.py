@@ -91,6 +91,7 @@ from .utils import (
     is_audio_model,
     is_external_video_model,
     is_happyhorse_model,
+    is_happywan_model,
     is_ltx_model,
     is_minimax_h3_audio_guide_model,
     is_minimax_h3_balanced_model,
@@ -1249,10 +1250,22 @@ def _validate_reference_array(value: Any, name: str) -> list[str]:
     return [item for item in value if item.strip()]
 
 
+_HAPPYWAN_ASSETS: dict[str, str] = {
+    "referenceImage": "optional",
+    "referenceImageEnd": "optional",
+    "referenceAudio": "optional",
+    "referenceAudioIdentity": "forbidden",
+    "referenceVideo": "optional",
+    "referenceMask": "forbidden",
+}
+
+
 def _video_asset_requirements(model_id: str) -> dict[str, str] | None:
     workflow = get_video_workflow_type(model_id)
     if not workflow:
         return None
+    if is_happywan_model(model_id):
+        return _HAPPYWAN_ASSETS
     if is_minimax_h3_control_model(model_id):
         return {
             **VIDEO_WORKFLOW_ASSETS["v2v"],
@@ -1929,25 +1942,98 @@ def _validate_wan3_references(params: dict[str, Any]) -> None:
         raise _api_error("Wan 3 requires a prompt or at least one media, file, or link input.")
 
 
+def _validate_happywan_references(params: dict[str, Any]) -> None:
+    images = _validate_reference_array(params.get("referenceImageUrls"), "referenceImageUrls")
+    videos = _validate_reference_array(params.get("referenceVideoUrls"), "referenceVideoUrls")
+    audios = _validate_reference_array(params.get("referenceAudioUrls"), "referenceAudioUrls")
+    if params.get("referenceFileUrl") is not None or params.get("referenceLinkUrl") is not None:
+        raise _api_error("HappyWan does not support document or webpage references.")
+    if params.get("seedanceTaskType") is not None:
+        raise _api_error("Use referenceTaskType instead of seedanceTaskType for HappyWan.")
+    if params.get("smartDuration") is not None:
+        raise _api_error(
+            "HappyWan does not support smartDuration. Send an explicit duration between 2 and 45 seconds instead."
+        )
+    if params.get("fps") is not None and params["fps"] != 24:
+        raise _api_error("HappyWan output is fixed at 24 fps.")
+    if params.get("ratio") is not None and params["ratio"] not in {
+        "adaptive",
+        "21:9",
+        "16:9",
+        "4:3",
+        "1:1",
+        "3:4",
+        "9:16",
+    }:
+        raise _api_error("HappyWan ratio must be adaptive, 21:9, 16:9, 4:3, 1:1, 3:4, or 9:16.")
+    if params.get("referenceAudioIdentity") or params.get("referenceMask"):
+        raise _api_error("HappyWan does not support audio-identity or mask inputs.")
+    if params.get("seed") is not None and (
+        isinstance(params["seed"], bool)
+        or not isinstance(params["seed"], int)
+        or not 0 <= params["seed"] <= 2_147_483_647
+    ):
+        raise _api_error("HappyWan seed must be an integer from 0 through 2147483647.")
+    task = params.get("referenceTaskType")
+    if task is not None and task not in {"reference", "edit", "extend"}:
+        raise _api_error("referenceTaskType must be reference, edit, or extend.")
+    video_count = bool(params.get("referenceVideo")) + len(videos)
+    audio_count = bool(params.get("referenceAudio")) + len(audios)
+    has_frames = bool(params.get("referenceImage") or params.get("referenceImageEnd"))
+    has_loose = bool(images or video_count or audio_count)
+    total_loose = len(images) + video_count + audio_count
+    if has_frames and has_loose:
+        raise _api_error(
+            "HappyWan first/last-frame anchors cannot be combined with loose image, video, or audio references."
+        )
+    if task is not None and has_frames:
+        raise _api_error(
+            "referenceTaskType is for HappyWan loose-reference, edit, or extend requests; omit it for first/last-frame generation."
+        )
+    if task in {"edit", "extend"} and video_count == 0:
+        raise _api_error(f"HappyWan {task} requires at least one reference video.")
+    if task == "reference" and not has_loose:
+        raise _api_error(
+            "HappyWan reference requires at least one loose image, video, or audio reference."
+        )
+    if len(images) > 50:
+        raise _api_error("HappyWan supports at most 50 reference images.")
+    if video_count > 10:
+        raise _api_error("HappyWan supports at most 10 reference videos.")
+    if audio_count > 10:
+        raise _api_error("HappyWan supports at most 10 reference audio clips.")
+    if total_loose > 70:
+        raise _api_error("HappyWan supports at most 70 total reference assets.")
+    if not str(params.get("positivePrompt") or "").strip() and not has_frames and not has_loose:
+        raise _api_error("HappyWan requires a prompt or at least one media input.")
+
+
 def _validate_video_export_options(params: dict[str, Any]) -> None:
     """Video export options: a supported container and separate final-frame image."""
 
     output_format = params.get("outputFormat")
     return_last_frame = params.get("returnLastFrame")
     is_25 = is_seedance25_model(params["modelId"])
+    is_happywan = is_happywan_model(params["modelId"])
     if output_format is not None and output_format not in {"mp4", "mov"}:
         raise _api_error("Video outputFormat must be mp4 or mov.")
-    if output_format == "mov" and not is_25:
-        raise _api_error("MOV output is supported only by Seedance 2.5.")
+    if output_format == "mov" and not (is_25 or is_happywan):
+        raise _api_error("MOV output is supported only by Seedance 2.5 and HappyWan.")
     if return_last_frame is not None and not isinstance(return_last_frame, bool):
         raise _api_error("returnLastFrame must be a boolean.")
-    if return_last_frame is True and not (is_25 or is_minimax_h3_model(params["modelId"])):
-        raise _api_error("Last-frame export is supported only by Seedance 2.5 and MiniMax H3.")
+    if return_last_frame is True and not (
+        is_25 or is_minimax_h3_model(params["modelId"]) or is_happywan
+    ):
+        raise _api_error(
+            "Last-frame export is supported only by Seedance 2.5, MiniMax H3, and HappyWan."
+        )
 
 
 def _validate_video_assets(params: dict[str, Any]) -> None:
     model_id = params["modelId"]
     _validate_video_export_options(params)
+    if params.get("referenceTaskType") is not None and not is_happywan_model(model_id):
+        raise _api_error("referenceTaskType is supported only by HappyWan and HappyWan Prime.")
     _validate_seedance_draft_fields(params)
     _validate_seedance_draft_finalize(params)
     _validate_h3_extend_output(params)
@@ -1964,6 +2050,9 @@ def _validate_video_assets(params: dict[str, Any]) -> None:
         raise _api_error("referenceVideoDurations is supported only by MiniMax H3 r2v models.")
     if is_happyhorse_model(model_id):
         raise _api_error(HAPPYHORSE_RETIRED_MESSAGE)
+    if is_happywan_model(model_id):
+        _validate_happywan_references(params)
+        return
     images = _validate_reference_array(params.get("referenceImageUrls"), "referenceImageUrls")
     videos = _validate_reference_array(params.get("referenceVideoUrls"), "referenceVideoUrls")
     audios = _validate_reference_array(params.get("referenceAudioUrls"), "referenceAudioUrls")
@@ -2015,7 +2104,9 @@ def _validate_video_assets(params: dict[str, Any]) -> None:
         or params.get("referenceFileUrl")
         or params.get("referenceLinkUrl")
     ):
-        raise _api_error("External reference URLs are supported only by Seedance and Wan 3 models.")
+        raise _api_error(
+            "External reference URLs are supported only by Seedance, Wan 3, and HappyWan models."
+        )
     workflow = get_video_workflow_type(model_id)
     if not workflow:
         return
@@ -3110,7 +3201,11 @@ def create_job_request_message(
         if extend_output is not None:
             _validate_h3_extend_output(params)
             keyframe["extendOutput"] = extend_output
-        if params.get("watermark") is not None and not is_wan3_model(params["modelId"]):
+        if (
+            params.get("watermark") is not None
+            and not is_wan3_model(params["modelId"])
+            and not is_happywan_model(params["modelId"])
+        ):
             keyframe["watermark"] = params["watermark"]
         for source, target in (
             ("referenceFileUrl", "referenceFileURL"),
@@ -3119,7 +3214,10 @@ def create_job_request_message(
             ("ratio", "ratio"),
             ("returnLastFrame", "returnLastFrame"),
             ("seedanceTaskType", "seedanceTaskType"),
+            ("referenceTaskType", "referenceTaskType"),
         ):
+            if source == "promptExtend" and is_happywan_model(params["modelId"]):
+                continue
             if params.get(source) is not None:
                 keyframe[target] = params[source]
         if params.get("seedanceDraft") is True:
@@ -3148,6 +3246,8 @@ def create_job_request_message(
             "outpaintPosition": "outpaintPosition",
         }
         for source, target in field_map.items():
+            if source == "detailerStrength" and is_happywan_model(params["modelId"]):
+                continue
             if params.get(source) is not None:
                 value = params[source]
                 if source == "teacacheThreshold":
@@ -3185,7 +3285,7 @@ def create_job_request_message(
                     MINIMAX_H3_MIN_DURATION
                     if is_minimax_h3_model(params["modelId"])
                     else 2
-                    if is_wan3_model(params["modelId"])
+                    if is_wan3_model(params["modelId"]) or is_happywan_model(params["modelId"])
                     else 3
                     if is_happyhorse_model(params["modelId"])
                     else 4
@@ -3195,6 +3295,8 @@ def create_job_request_message(
                 maximum = (
                     MINIMAX_H3_MAX_DURATION
                     if is_minimax_h3_model(params["modelId"])
+                    else 45
+                    if is_happywan_model(params["modelId"])
                     else 30
                     if is_seedance25_model(params["modelId"]) or is_wan3_model(params["modelId"])
                     else 15
@@ -3225,7 +3327,7 @@ def create_job_request_message(
         # break the video), plus preprocess and the guidance window, which only it
         # reads, so they are sent only for that model. Without a controlNet, the
         # server runs MiniMax H3 Control with depth.
-        if params.get("controlNet"):
+        if params.get("controlNet") and not is_happywan_model(params["modelId"]):
             control = params["controlNet"]
             is_h3_control = is_minimax_h3_control_model(params["modelId"])
             raw = {"name": control["name"]}
@@ -3253,10 +3355,14 @@ def create_job_request_message(
                         raw["preserveUnmasked"] = True
             keyframe["currentControlNetsJob"] = [raw]
         if params.get("width") and params.get("height"):
-            # Seedance is exempt from the 480px minimum: the server reads only a
-            # ratio and a resolution band (by area) from its canvas, and
-            # Seedance's own 21:9 480p size is 992x432.
-            if is_minimax_h3_model(params["modelId"]) or is_seedance_model(params["modelId"]):
+            # Seedance and HappyWan are exempt from the 480px minimum: the server
+            # reads only a ratio and a resolution band (by area) from their canvas,
+            # and 21:9 480p is 992x432 (while HappyWan 21:9 1080p is 2206x946).
+            if (
+                is_minimax_h3_model(params["modelId"])
+                or is_seedance_model(params["modelId"])
+                or is_happywan_model(params["modelId"])
+            ):
                 keyframe["width"] = params["width"]
                 keyframe["height"] = params["height"]
             else:
@@ -3266,6 +3372,9 @@ def create_job_request_message(
                 keyframe["height"] = _validate_number(
                     params["height"], minimum=480, property_name="Video height"
                 )
+        if is_happywan_model(params["modelId"]):
+            keyframe.pop("steps", None)
+            keyframe.pop("guidanceScale", None)
         keyframe["comfySampler"] = _validate_option(params.get("sampler"), options, "sampler")
         keyframe["comfyScheduler"] = _validate_option(params.get("scheduler"), options, "scheduler")
         if is_upscale:
@@ -7306,6 +7415,11 @@ class ProjectsApi(EventEmitter):
                 **(
                     {"seedanceDraftFinalResolution": data["seedanceDraftFinalResolution"]}
                     if "seedanceDraftFinalResolution" in data
+                    else {}
+                ),
+                **(
+                    {"referenceTaskType": data["referenceTaskType"]}
+                    if data.get("referenceTaskType") is not None
                     else {}
                 ),
                 **(
