@@ -1250,10 +1250,22 @@ def _validate_reference_array(value: Any, name: str) -> list[str]:
     return [item for item in value if item.strip()]
 
 
+_HAPPYWAN_ASSETS: dict[str, str] = {
+    "referenceImage": "optional",
+    "referenceImageEnd": "optional",
+    "referenceAudio": "optional",
+    "referenceAudioIdentity": "forbidden",
+    "referenceVideo": "optional",
+    "referenceMask": "forbidden",
+}
+
+
 def _video_asset_requirements(model_id: str) -> dict[str, str] | None:
     workflow = get_video_workflow_type(model_id)
     if not workflow:
         return None
+    if is_happywan_model(model_id):
+        return _HAPPYWAN_ASSETS
     if is_minimax_h3_control_model(model_id):
         return {
             **VIDEO_WORKFLOW_ASSETS["v2v"],
@@ -2024,7 +2036,9 @@ def _validate_video_assets(params: dict[str, Any]) -> None:
         or params.get("referenceFileUrl")
         or params.get("referenceLinkUrl")
     ):
-        raise _api_error("External reference URLs are supported only by Seedance and Wan 3 models.")
+        raise _api_error(
+            "External reference URLs are supported only by Seedance, Wan 3, and HappyWan models."
+        )
     workflow = get_video_workflow_type(model_id)
     if not workflow:
         return
@@ -3138,6 +3152,8 @@ def create_job_request_message(
             ("seedanceTaskType", "seedanceTaskType"),
             ("referenceTaskType", "referenceTaskType"),
         ):
+            if source == "promptExtend" and is_happywan_model(params["modelId"]):
+                continue
             if params.get(source) is not None:
                 keyframe[target] = params[source]
         if params.get("seedanceDraft") is True:
@@ -7323,6 +7339,11 @@ class ProjectsApi(EventEmitter):
                 **(
                     {"seedanceDraftFinalResolution": data["seedanceDraftFinalResolution"]}
                     if "seedanceDraftFinalResolution" in data
+                    else {}
+                ),
+                **(
+                    {"referenceTaskType": data["referenceTaskType"]}
+                    if data.get("referenceTaskType") is not None
                     else {}
                 ),
                 **(

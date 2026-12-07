@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+from typing import Any
+
 import pytest
 
 import sogni_client
 from sogni_client import (
     ApiError,
     ChatToolsApi,
+    ProjectsApi,
     SogniTools,
     create_job_request_message,
     is_happywan_model,
@@ -71,6 +75,7 @@ def test_happywan_wire_contract_and_limits(model_id: str) -> None:
         guidance=7.5,
         control_net={"name": "depth", "strength": 0.8},
         detailer_strength=0.6,
+        prompt_extend=False,
         watermark=True,
     )
     assert "supportsSeedanceImageConsent" not in base
@@ -83,6 +88,7 @@ def test_happywan_wire_contract_and_limits(model_id: str) -> None:
     assert "guidanceScale" not in kf
     assert "currentControlNetsJob" not in kf
     assert "detailerStrength" not in kf
+    assert "promptExtend" not in kf
     assert "watermark" not in kf
 
     # Duration bounds: 2..45s at 24fps.
@@ -109,10 +115,14 @@ def test_happywan_wire_contract_and_limits(model_id: str) -> None:
     assert exported["outputFormat"] == "mov"
     assert exported["keyFrames"][0]["returnLastFrame"] is True
 
-    # First/last frame anchors.
+    # First/last frame anchors AND last-frame-only are supported.
     flf = _request(model_id, reference_image=b"first", reference_image_end=b"last")
     assert flf["keyFrames"][0]["hasReferenceImage"] is True
     assert flf["keyFrames"][0]["hasReferenceImageEnd"] is True
+
+    last_only = _request(model_id, reference_image_end=b"last")
+    assert "hasReferenceImage" not in last_only["keyFrames"][0]
+    assert last_only["keyFrames"][0]["hasReferenceImageEnd"] is True
 
     # Max loose references: 50 images, 10 videos, 10 audios = 70 total.
     max_refs = _request(
@@ -180,6 +190,60 @@ def test_non_happywan_rejects_reference_task_type() -> None:
         )
 
 
+@pytest.mark.asyncio
+async def test_happywan_estimate_video_cost_and_asset_config() -> None:
+    captured: list[tuple[str, dict[str, Any] | None]] = []
+
+    async def fake_get(path: str, query: dict[str, Any] | None = None) -> dict[str, Any]:
+        captured.append((path, query))
+        return {
+            "quote": {
+                "project": {
+                    "costInToken": 100,
+                    "costInUSD": 0.5,
+                    "costInSpark": 100,
+                    "costInSogni": 0,
+                }
+            }
+        }
+
+    api = ProjectsApi.__new__(ProjectsApi)
+    api.client = SimpleNamespace(socket=SimpleNamespace(get=fake_get, network="fast"))
+    api._supported_models = []
+    api._current_network_type = "fast"
+
+    await api.estimate_video_cost(
+        token_type="spark",
+        model="happywan-prime",
+        width=1280,
+        height=720,
+        duration=5,
+        fps=24,
+        number_of_media=1,
+        reference_video_duration_seconds=5,
+        reference_task_type="edit",
+    )
+    assert len(captured) == 1
+    _, query = captured[0]
+    assert query is not None
+    assert query["referenceTaskType"] == "edit"
+    assert query["referenceVideoDurationSeconds"] == 5
+
+    for model_id in MODELS:
+        cfg = await api.get_video_asset_config(model_id)
+        assert cfg == {
+            "workflowType": "t2v",
+            "assets": {
+                "referenceImage": "optional",
+                "referenceImageEnd": "optional",
+                "referenceAudio": "optional",
+                "referenceAudioIdentity": "forbidden",
+                "referenceVideo": "optional",
+                "referenceMask": "forbidden",
+            },
+        }
+
+
 def test_happywan_chat_routing_and_hosted_tools() -> None:
     for alias in ("happywan", "happy-wan", "happywan-1.0", "happywan-video", "happywan-standard"):
         for tool_name in ("generate_video", "animate_photo", "sound_to_video", "video_to_video"):
@@ -189,7 +253,14 @@ def test_happywan_chat_routing_and_hosted_tools() -> None:
             assert ChatToolsApi._resolve_model(tool_name, {"videoModel": alias}) == "happywan-prime"
 
     by_name = {tool["function"]["name"]: tool for tool in SogniTools.all}
-    for tool_name in ("generate_video", "animate_photo", "sound_to_video", "extend_video"):
+    for tool_name in (
+        "generate_video",
+        "animate_photo",
+        "sound_to_video",
+        "video_to_video",
+        "extend_video",
+        "replace_video_segment",
+    ):
         enum = by_name[tool_name]["function"]["parameters"]["properties"]["videoModel"]["enum"]
         assert "happywan" in enum
         assert "happywan-prime" in enum
@@ -197,3 +268,12 @@ def test_happywan_chat_routing_and_hosted_tools() -> None:
     assert gv_props["duration"]["maximum"] == 45
     assert "21:9" in gv_props["ratio"]["enum"]
     assert gv_props["referenceTaskType"]["enum"] == ["reference", "edit", "extend"]
+    ap_props = by_name["animate_photo"]["function"]["parameters"]["properties"]
+    assert ap_props["outputFormat"]["enum"] == ["mp4", "mov"]
+    assert ap_props["returnLastFrame"]["type"] == "boolean"
+    v2v_props = by_name["video_to_video"]["function"]["parameters"]["properties"]
+    assert v2v_props["duration"]["maximum"] == 45
+    ext_props = by_name["extend_video"]["function"]["parameters"]["properties"]
+    assert ext_props["outputFormat"]["enum"] == ["mp4", "mov"]
+    assert ext_props["returnLastFrame"]["type"] == "boolean"
+    assert ext_props["generateAudio"]["type"] == "boolean"

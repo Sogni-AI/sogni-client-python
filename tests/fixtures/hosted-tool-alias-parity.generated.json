@@ -156,7 +156,7 @@
       "executionMode": "direct",
       "hostedToolName": "animate_photo",
       "sdkToolName": "animate_photo",
-      "hostedSchemaSha256": "e97c1bd8c175b86a017dc8409b696ec01b153832717b1e3906c0a84d6d4e1018",
+      "hostedSchemaSha256": "ec86abe6bd7dbea54db6ec9bab681ad68c16011da8c9a965819ad8d75e0f2067",
       "hostedRequired": [
         "prompt"
       ],
@@ -181,7 +181,9 @@
         "endImageIndices",
         "voicePersonaName",
         "loras",
-        "loraStrengths"
+        "loraStrengths",
+        "outputFormat",
+        "returnLastFrame"
       ],
       "argumentAliasTargets": [
         "prompt",
@@ -251,7 +253,7 @@
       "executionMode": "direct",
       "hostedToolName": "video_to_video",
       "sdkToolName": "video_to_video",
-      "hostedSchemaSha256": "dd7ef8ea9102b20d489e5b8c70205076467dfd84402e75ad40d17c498a3f14f5",
+      "hostedSchemaSha256": "f1758b6f81099e926b9f0f1d172419ad525ff22f122bcc8603bd3182f1e93534",
       "hostedRequired": [
         "prompt"
       ],
