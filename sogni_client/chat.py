@@ -39,6 +39,7 @@ from .utils import (
     SEEDREAM_5_PRO_MODEL_ID,
     SEEDREAM_5_PRO_UNCENSORED_MODEL_ID,
     _is_finite_number,
+    is_happywan_model,
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
     is_minimax_h3_reference_model,
@@ -885,6 +886,15 @@ class ChatToolsApi:
         "wan3": "wan3.0-video",
         "wan3.0": "wan3.0-video",
         "wan3-video": "wan3.0-video",
+        "happywan": "happywan",
+        "happy-wan": "happywan",
+        "happywan-1.0": "happywan",
+        "happywan-video": "happywan",
+        "happywan-standard": "happywan",
+        "happywan-prime": "happywan-prime",
+        "happy-wan-prime": "happywan-prime",
+        "happywan-fast": "happywan-prime",
+        "happywan-1.0-prime": "happywan-prime",
     }
     # Spelled out rather than spread from the text map: the t2v-only aliases must
     # not leak in here, matching the JS IMAGE_VIDEO_MODEL_SELECTORS table exactly.
@@ -927,6 +937,15 @@ class ChatToolsApi:
         "wan3": "wan3.0-video",
         "wan3.0": "wan3.0-video",
         "wan3-video": "wan3.0-video",
+        "happywan": "happywan",
+        "happy-wan": "happywan",
+        "happywan-1.0": "happywan",
+        "happywan-video": "happywan",
+        "happywan-standard": "happywan",
+        "happywan-prime": "happywan-prime",
+        "happy-wan-prime": "happywan-prime",
+        "happywan-fast": "happywan-prime",
+        "happywan-1.0-prime": "happywan-prime",
     }
     _SOUND_VIDEO_SELECTORS = {
         "wan-s2v": "wan_v2.2-14b-fp8_s2v_lightx2v",
@@ -951,6 +970,15 @@ class ChatToolsApi:
         "minimax-h3-fasth3-flfa2v-turbo-2stage": "minimax-h3-fastvideo-int8_flfa2v_turbo_2stage",
         "minimax-h3-fasth3-a2v-turbo-2stage": "minimax-h3-fastvideo-int8_a2v_turbo_2stage",
         "wan3": "wan3.0-video",
+        "happywan": "happywan",
+        "happy-wan": "happywan",
+        "happywan-1.0": "happywan",
+        "happywan-video": "happywan",
+        "happywan-standard": "happywan",
+        "happywan-prime": "happywan-prime",
+        "happy-wan-prime": "happywan-prime",
+        "happywan-fast": "happywan-prime",
+        "happywan-1.0-prime": "happywan-prime",
     }
     _V2V_SELECTORS = {
         "ltx25": "ltx25-22b-int8_v2v_distilled",
@@ -963,6 +991,15 @@ class ChatToolsApi:
         "seedance2-5-flash": "seedance-2-5-flash",
         "seedance2-5-flash-uncensored": "seedance-2-5-flash-uncensored",
         "seedance2-5-uncensored": "seedance-2-5-uncensored",
+        "happywan": "happywan",
+        "happy-wan": "happywan",
+        "happywan-1.0": "happywan",
+        "happywan-video": "happywan",
+        "happywan-standard": "happywan",
+        "happywan-prime": "happywan-prime",
+        "happy-wan-prime": "happywan-prime",
+        "happywan-fast": "happywan-prime",
+        "happywan-1.0-prime": "happywan-prime",
     }
 
     @staticmethod
@@ -1268,14 +1305,25 @@ class ChatToolsApi:
                         )
                     project_params["transparentBackground"] = True
             if media == "video":
-                # Seedance 2.5 export options; projects.create validates them.
+                # Seedance 2.5 and HappyWan export/task options; projects.create validates them.
                 return_last_frame = args.get("returnLastFrame", args.get("return_last_frame"))
                 if return_last_frame is not None:
                     project_params["returnLastFrame"] = return_last_frame
+                reference_task_type = args.get(
+                    "referenceTaskType", args.get("reference_task_type")
+                )
+                if reference_task_type is not None:
+                    project_params["referenceTaskType"] = reference_task_type
+                if args.get("ratio") is not None:
+                    project_params["ratio"] = args["ratio"]
                 project_params.setdefault("fps", 30 if is_wan3_model(model_id) else 24)
                 project_params.setdefault("duration", 6 if is_minimax_h3_model(model_id) else 5)
-                project_params.setdefault("width", 768)
-                project_params.setdefault("height", 512)
+                if is_happywan_model(model_id):
+                    project_params.setdefault("width", 1920)
+                    project_params.setdefault("height", 1080)
+                else:
+                    project_params.setdefault("width", 768)
+                    project_params.setdefault("height", 512)
             if prism:
                 project_params["disableNSFWFilter"] = True
                 for field in (

@@ -56,6 +56,7 @@ _HAPPYHORSE_VIDEO_MODEL_IDS = {
     "happyhorse-1.1-r2v",
 }
 _WAN3_VIDEO_MODEL_IDS = {"wan3.0-video", "wan3.0-spicy-video"}
+_HAPPYWAN_VIDEO_MODEL_IDS = {"happywan", "happywan-prime"}
 _MINIMAX_H3_VIDEO_MODEL_IDS = {
     MINIMAX_H3_CONTROL_MODEL_ID,
     "minimax-h3-fl2va-fp8_t2v",
@@ -236,6 +237,12 @@ def is_wan3_enhanced_model(model_id: str) -> bool:
     return model_id == "wan3.0-spicy-video"
 
 
+def is_happywan_model(model_id: str) -> bool:
+    """Check if a model ID is Alibaba's HappyWan or HappyWan Prime video model."""
+
+    return model_id in _HAPPYWAN_VIDEO_MODEL_IDS
+
+
 def is_minimax_h3_model(model_id: str) -> bool:
     return model_id in _MINIMAX_H3_VIDEO_MODEL_IDS
 
@@ -373,7 +380,12 @@ def is_minimax_h3_extend_model(model_id: str) -> bool:
 
 
 def is_external_video_model(model_id: str) -> bool:
-    return is_seedance_model(model_id) or is_happyhorse_model(model_id) or is_wan3_model(model_id)
+    return (
+        is_seedance_model(model_id)
+        or is_happyhorse_model(model_id)
+        or is_wan3_model(model_id)
+        or is_happywan_model(model_id)
+    )
 
 
 SAM3_VIDEO_SEGMENT_MODEL_ID = "sam3_video_segment_fp16"
@@ -407,6 +419,7 @@ def is_video_model(model_id: str) -> bool:
             is_seedance_model,
             is_happyhorse_model,
             is_wan3_model,
+            is_happywan_model,
             is_minimax_h3_model,
             is_video_upscale_model,
             is_video_segmentation_model,
@@ -693,6 +706,7 @@ def requires_starting_image(model_id: str) -> bool:
 
 
 isVideoModel = is_video_model
+isHappywanModel = is_happywan_model
 isVideoUpscaleModel = is_video_upscale_model
 isRelayVsrModel = is_relay_vsr_model
 isAudioModel = is_audio_model
@@ -796,7 +810,7 @@ def get_video_workflow_type(model_id: str) -> str | None:
         return "v2v"
     if is_video_upscale_model(model_id):
         return "upscale"
-    if is_wan3_model(model_id):
+    if is_wan3_model(model_id) or is_happywan_model(model_id):
         return "t2v"
     if is_happyhorse_model(model_id):
         for kind in ("r2v", "i2v", "t2v"):

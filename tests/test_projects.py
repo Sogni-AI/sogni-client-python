@@ -963,10 +963,13 @@ def test_seedance25_export_options_reach_the_wire_and_are_validated() -> None:
     with pytest.raises(ApiError, match=r"^Video outputFormat must be mp4 or mov\.$") as raised:
         _seedance_request(outputFormat="avi")
     assert raised.value.status == 400
-    with pytest.raises(ApiError, match=r"^MOV output is supported only by Seedance 2\.5\.$"):
+    with pytest.raises(
+        ApiError, match=r"^MOV output is supported only by Seedance 2\.5 and HappyWan\.$"
+    ):
         _seedance_request(modelId="seedance-2-0", outputFormat="mov")
     with pytest.raises(
-        ApiError, match=r"^Last-frame export is supported only by Seedance 2\.5 and MiniMax H3\.$"
+        ApiError,
+        match=r"^Last-frame export is supported only by Seedance 2\.5, MiniMax H3, and HappyWan\.$",
     ):
         _seedance_request(modelId="seedance-2-0", returnLastFrame=True)
     with pytest.raises(ApiError, match=r"^returnLastFrame must be a boolean\.$"):

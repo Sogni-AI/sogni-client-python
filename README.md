@@ -939,6 +939,37 @@ except ProjectError as error:
         print(error)  # tells the user to accept the agreement in the Sogni app
 ```
 
+## HappyWan and HappyWan Prime
+
+Alibaba's unified multimodal video models use `happywan` (Standard) and
+`happywan-prime` (Fast, identical capabilities with faster completion). Both
+render 2–45 seconds at fixed 24 fps in 480p, 720p, or 1080p with native audio
+(default on), `adaptive`/`21:9`/`16:9`/`4:3`/`1:1`/`3:4`/`9:16` ratios,
+`output_format` (`"mp4"` or `"mov"`), and `return_last_frame=True` JPEG
+last-frame export. They accept first/last-frame anchors or up to 50 images, 10
+videos (each 2–45 s, 45 s total), and 10 audios (each 2–45 s, 45 s total)
+referenced with bare `Image 1`, `Video 1`, and `Audio 1` tags, plus optional
+`reference_task_type` (`"reference"`, `"edit"`, or `"extend"`; `"edit"` and
+`"extend"` require at least one reference video). First/last-frame anchors and
+loose references are mutually exclusive, document/webpage URLs are unsupported,
+and regular human faces work cleanly without a separate likeness consent
+agreement.
+
+```python
+project = await sogni.projects.create(
+    type="video",
+    network="fast",
+    model_id="happywan-prime",
+    positive_prompt="A slow tracking shot along a rain-lit street with footsteps and distant jazz",
+    duration=5,
+    width=1920,
+    height=1080,
+    output_format="mov",
+    return_last_frame=True,
+    token_type="spark",
+)
+```
+
 ## Reusable subscriber uploads
 
 On servers that support saved uploads, eligible subscribers reuse the same image,
