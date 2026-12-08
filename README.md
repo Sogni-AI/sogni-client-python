@@ -939,22 +939,25 @@ except ProjectError as error:
         print(error)  # tells the user to accept the agreement in the Sogni app
 ```
 
-## HappyWan and HappyWan Prime
+## HappyWan, HappyWan Prime, and Uncensored
 
-Alibaba's unified multimodal video models use `happywan` (Standard) and
-`happywan-prime` (Fast, identical capabilities with faster completion). Both
-render 2–45 seconds at fixed 24 fps in 480p, 720p, or 1080p with native audio
-(default on), `adaptive`/`21:9`/`16:9`/`4:3`/`1:1`/`3:4`/`9:16` ratios,
-`output_format` (`"mp4"` or `"mov"`), and `return_last_frame=True` JPEG
-last-frame export. They accept first-frame, last-frame-only, or first+last-frame anchors, or up to
-50 images, 10 videos (each 2–45 s, 45 s total), and 10 audios (each 2–45 s,
-45 s total) referenced with bare `Image 1`, `Video 1`, and `Audio 1` tags, plus
-optional `reference_task_type` (`"reference"`, `"edit"`, or `"extend"`; `"edit"`
-and `"extend"` require at least one reference video). First/last-frame anchors
-and loose references are mutually exclusive, document/webpage URLs are
-unsupported, `prompt_extend` is omitted, Alibaba ignores `seed`
-(non-deterministic), and regular human faces work cleanly without a separate
-likeness consent agreement.
+Unified multimodal video models use `happywan` (Standard), `happywan-prime`
+(Fast, identical capabilities with faster completion), `happywan-uncensored`
+(HappyWan Uncensored), and `happywan-prime-uncensored` (HappyWan Prime
+Uncensored). All four render 2–45 seconds at fixed 24 fps in 480p, 720p, or
+1080p with native audio (default on), `adaptive`/`21:9`/`16:9`/`4:3`/`1:1`/`3:4`/`9:16`
+ratios, `output_format` (`"mp4"` or `"mov"`), and `return_last_frame=True` JPEG
+last-frame export. They accept first-frame, last-frame-only, or first+last-frame
+anchors, or up to 50 images, 10 videos (each 2–45 s, 45 s total), and 10 audios
+(each 2–45 s, 45 s total) referenced with bare `Image 1`, `Video 1`, and
+`Audio 1` tags, plus optional `reference_task_type` (`"reference"`, `"edit"`, or
+`"extend"`; `"edit"` and `"extend"` require at least one reference video).
+First/last-frame anchors and loose references are mutually exclusive,
+document/webpage URLs are unsupported, `prompt_extend` and `watermark` are
+omitted (`seed` is omitted on the uncensored variants and ignored on
+standard/prime), and regular human faces work cleanly without a separate
+likeness consent agreement. The uncensored variants run without upstream
+content moderation; choose them only when requested.
 
 ```python
 project = await sogni.projects.create(

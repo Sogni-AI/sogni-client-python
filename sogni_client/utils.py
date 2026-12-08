@@ -56,7 +56,16 @@ _HAPPYHORSE_VIDEO_MODEL_IDS = {
     "happyhorse-1.1-r2v",
 }
 _WAN3_VIDEO_MODEL_IDS = {"wan3.0-video", "wan3.0-spicy-video"}
-_HAPPYWAN_VIDEO_MODEL_IDS = {"happywan", "happywan-prime"}
+_HAPPYWAN_VIDEO_MODEL_IDS = {
+    "happywan",
+    "happywan-prime",
+    "happywan-uncensored",
+    "happywan-prime-uncensored",
+}
+_HAPPYWAN_UNCENSORED_VIDEO_MODEL_IDS = {
+    "happywan-uncensored",
+    "happywan-prime-uncensored",
+}
 _MINIMAX_H3_VIDEO_MODEL_IDS = {
     MINIMAX_H3_CONTROL_MODEL_ID,
     "minimax-h3-fl2va-fp8_t2v",
@@ -238,9 +247,15 @@ def is_wan3_enhanced_model(model_id: str) -> bool:
 
 
 def is_happywan_model(model_id: str) -> bool:
-    """Check if a model ID is Alibaba's HappyWan or HappyWan Prime video model."""
+    """Check if a model ID is a HappyWan or HappyWan Prime video model (including uncensored)."""
 
     return model_id in _HAPPYWAN_VIDEO_MODEL_IDS
+
+
+def is_happywan_uncensored_model(model_id: str) -> bool:
+    """Check if a model ID is an uncensored HappyWan video model."""
+
+    return model_id in _HAPPYWAN_UNCENSORED_VIDEO_MODEL_IDS
 
 
 def is_minimax_h3_model(model_id: str) -> bool:
@@ -715,6 +730,7 @@ def requires_starting_image(model_id: str) -> bool:
 
 isVideoModel = is_video_model
 isHappywanModel = is_happywan_model
+isHappywanUncensoredModel = is_happywan_uncensored_model
 isVideoUpscaleModel = is_video_upscale_model
 isRelayVsrModel = is_relay_vsr_model
 isAudioModel = is_audio_model

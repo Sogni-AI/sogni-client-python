@@ -15,7 +15,9 @@ from sogni_client import (
     SogniTools,
     create_job_request_message,
     is_happywan_model,
+    is_happywan_uncensored_model,
     isHappywanModel,
+    isHappywanUncensoredModel,
 )
 from sogni_client.utils import (
     get_video_workflow_type,
@@ -24,7 +26,13 @@ from sogni_client.utils import (
     normalize_params,
 )
 
-MODELS = ("happywan", "happywan-prime")
+MODELS = (
+    "happywan",
+    "happywan-prime",
+    "happywan-uncensored",
+    "happywan-prime-uncensored",
+)
+UNCENSORED_MODELS = {"happywan-uncensored", "happywan-prime-uncensored"}
 VIDEO_OPTIONS = {
     "type": "video",
     "width": {"min": 432, "max": 2206, "step": 2, "default": 1920},
@@ -56,14 +64,19 @@ def _request(model_id: str, **overrides: object) -> dict:
 
 def test_happywan_predicates_and_exports() -> None:
     assert isHappywanModel is is_happywan_model
+    assert isHappywanUncensoredModel is is_happywan_uncensored_model
     assert sogni_client.is_happywan_model is is_happywan_model
+    assert sogni_client.is_happywan_uncensored_model is is_happywan_uncensored_model
     for model_id in MODELS:
         assert is_happywan_model(model_id) is True
+        assert is_happywan_uncensored_model(model_id) is (model_id in UNCENSORED_MODELS)
         assert is_video_model(model_id) is True
         assert is_external_video_model(model_id) is True
         assert get_video_workflow_type(model_id) == "t2v"
     assert is_happywan_model("wan3.0-video") is False
     assert is_happywan_model("seedance-2-5") is False
+    assert is_happywan_uncensored_model("happywan") is False
+    assert is_happywan_uncensored_model("happywan-prime") is False
 
 
 @pytest.mark.parametrize("model_id", MODELS)
@@ -73,6 +86,7 @@ def test_happywan_wire_contract_and_limits(model_id: str) -> None:
         negative_prompt="blurry",
         steps=20,
         guidance=7.5,
+        seed=12345,
         control_net={"name": "depth", "strength": 0.8},
         detailer_strength=0.6,
         prompt_extend=False,
@@ -90,6 +104,10 @@ def test_happywan_wire_contract_and_limits(model_id: str) -> None:
     assert "detailerStrength" not in kf
     assert "promptExtend" not in kf
     assert "watermark" not in kf
+    if model_id in UNCENSORED_MODELS:
+        assert "seed" not in kf
+    else:
+        assert kf["seed"] == 12345
 
     # Duration bounds: 2..45s at 24fps.
     assert _request(model_id, duration=2)["keyFrames"][0]["frames"] == 49
@@ -251,6 +269,32 @@ def test_happywan_chat_routing_and_hosted_tools() -> None:
     for alias in ("happywan-prime", "happy-wan-prime", "happywan-fast", "happywan-1.0-prime"):
         for tool_name in ("generate_video", "animate_photo", "sound_to_video", "video_to_video"):
             assert ChatToolsApi._resolve_model(tool_name, {"videoModel": alias}) == "happywan-prime"
+    for alias in (
+        "happywan-uncensored",
+        "happy-wan-uncensored",
+        "happywan-1.0-uncensored",
+        "happywan-spicy",
+        "happywan-video-uncensored",
+        "happywan-standard-uncensored",
+    ):
+        for tool_name in ("generate_video", "animate_photo", "sound_to_video", "video_to_video"):
+            assert (
+                ChatToolsApi._resolve_model(tool_name, {"videoModel": alias})
+                == "happywan-uncensored"
+            )
+    for alias in (
+        "happywan-prime-uncensored",
+        "happy-wan-prime-uncensored",
+        "happywan-fast-uncensored",
+        "happywan-turbo-uncensored",
+        "happywan-1.0-prime-uncensored",
+        "happywan-prime-spicy",
+    ):
+        for tool_name in ("generate_video", "animate_photo", "sound_to_video", "video_to_video"):
+            assert (
+                ChatToolsApi._resolve_model(tool_name, {"videoModel": alias})
+                == "happywan-prime-uncensored"
+            )
 
     by_name = {tool["function"]["name"]: tool for tool in SogniTools.all}
     for tool_name in (
@@ -264,6 +308,8 @@ def test_happywan_chat_routing_and_hosted_tools() -> None:
         enum = by_name[tool_name]["function"]["parameters"]["properties"]["videoModel"]["enum"]
         assert "happywan" in enum
         assert "happywan-prime" in enum
+        assert "happywan-uncensored" in enum
+        assert "happywan-prime-uncensored" in enum
     gv_props = by_name["generate_video"]["function"]["parameters"]["properties"]
     assert gv_props["duration"]["maximum"] == 45
     assert "21:9" in gv_props["ratio"]["enum"]

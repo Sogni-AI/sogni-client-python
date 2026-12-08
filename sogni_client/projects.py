@@ -92,6 +92,7 @@ from .utils import (
     is_external_video_model,
     is_happyhorse_model,
     is_happywan_model,
+    is_happywan_uncensored_model,
     is_ltx_model,
     is_minimax_h3_audio_guide_model,
     is_minimax_h3_balanced_model,
@@ -3375,6 +3376,8 @@ def create_job_request_message(
         if is_happywan_model(params["modelId"]):
             keyframe.pop("steps", None)
             keyframe.pop("guidanceScale", None)
+            if is_happywan_uncensored_model(params["modelId"]):
+                keyframe.pop("seed", None)
         keyframe["comfySampler"] = _validate_option(params.get("sampler"), options, "sampler")
         keyframe["comfyScheduler"] = _validate_option(params.get("scheduler"), options, "scheduler")
         if is_upscale:
