@@ -1357,11 +1357,11 @@ class ChatToolsApi:
                 return_last_frame = args.get("returnLastFrame", args.get("return_last_frame"))
                 if return_last_frame is not None:
                     project_params["returnLastFrame"] = return_last_frame
-                reference_task_type = args.get(
-                    "referenceTaskType", args.get("reference_task_type")
-                )
-                if reference_task_type is None and name == "video_to_video" and is_happywan_model(
-                    model_id
+                reference_task_type = args.get("referenceTaskType", args.get("reference_task_type"))
+                if (
+                    reference_task_type is None
+                    and name == "video_to_video"
+                    and is_happywan_model(model_id)
                 ):
                     reference_task_type = "edit"
                 if reference_task_type is not None:
