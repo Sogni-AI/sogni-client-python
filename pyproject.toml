@@ -57,6 +57,7 @@ packages = ["sogni_client"]
 include = [
   "/LICENSE",
   "/README.md",
+  "/llms.txt",
   "/examples",
   "/pyproject.toml",
   "/sogni_client",

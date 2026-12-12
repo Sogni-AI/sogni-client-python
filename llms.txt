@@ -1,0 +1,23 @@
+# sogni-client (Python SDK)
+
+> Async Python SDK for AI image, video, audio, speech, 3D, and LLM inference on the Sogni Supernet. Follows the public surface and wire protocol of `@sogni-ai/sogni-client` using Python `async`/`await` conventions.
+
+- Install: `pip install sogni-client` (Python >= 3.10)
+- Repository: https://github.com/Sogni-AI/sogni-client-python
+- Docs: https://docs.sogni.ai/sogni-sdk/python/
+
+## Documentation & Platform Indexes
+
+- [README](./README.md): Full Python SDK guide, model parameters, cost estimation, and examples.
+- [Python SDK Quickstart (Markdown)](https://docs.sogni.ai/sogni-sdk/python/index.md): Official quickstart and authentication setup.
+- [Sogni Documentation Index (docs.sogni.ai/llms.txt)](https://docs.sogni.ai/llms.txt): Full Markdown documentation index for APIs, MCP, SDKs, models, and pricing.
+- [REST API Reference (Markdown)](https://docs.sogni.ai/api-reference/index.md): Direct HTTP endpoints for chat completions, durable chat runs, workflows, and model discovery.
+- [TypeScript SDK Reference (sdk-docs.sogni.ai/llms.txt)](https://sdk-docs.sogni.ai/llms.txt): TypeScript SDK parity reference.
+- [Sogni Platform Overview (www.sogni.ai/llms.txt)](https://www.sogni.ai/llms.txt): Products, models, and SuperApps.
+
+## Quick Reference
+
+- Authenticate with a Sogni Developer API key (`api_key=...`, recommended) or username/password. Store credentials in environment variables or a system keychain — never commit secrets.
+- Discover live models dynamically via `await client.projects.wait_for_models()`.
+- Estimate costs before rendering with `projects.estimate_cost()`, `estimate_video_cost()`, and `estimate_audio_cost()`.
+- See [`examples/`](./examples/) for runnable image, video, audio, and LLM scripts.
