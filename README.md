@@ -225,6 +225,13 @@ closely the clone preserves the source voice and accent. Voice Design uses
 `qwen3_tts_1.7b_voice_design_bf16` and requires `instruct` to describe the
 speaker to invent.
 
+Voice Clone also accepts `full_text=True` (wire field `fullText`) to condition on
+each complete script chunk before speaking. This is separate from the reference
+transcript and keeps the existing long-script chunking. Omitted or `False`
+preserves incremental conditioning. Try `creativity=0.6` with full-text cloning;
+the sampling default remains 0.9, and voice consistency varies with the reference
+and script. The JavaScript SDK exposes the same option as `fullText`.
+
 ## Select an object across a video with SAM 3
 
 `SAM3_VIDEO_SEGMENT_MODEL_ID` (`sam3_video_segment_fp16`) returns a lossless

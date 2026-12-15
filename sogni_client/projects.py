@@ -3430,6 +3430,7 @@ def create_job_request_message(
             "speechDelivery",
             "speechCaptions",
             "referenceText",
+            "fullText",
         ):
             if params.get(field) is not None:
                 keyframe[field] = params[field]
@@ -7046,6 +7047,8 @@ class ProjectsApi(EventEmitter):
             }
         if tier.get("referenceText"):
             options["referenceText"] = {"maxLength": tier["referenceText"]["maxLength"]}
+        if tier.get("fullText"):
+            options["fullText"] = {"default": tier["fullText"]["default"]}
         if tier.get("acceptInputAudio"):
             options["acceptsReferenceAudio"] = True
         if tier.get("requiresReferenceAudio"):
