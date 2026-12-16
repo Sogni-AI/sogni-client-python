@@ -13,7 +13,7 @@
       "executionMode": "direct",
       "hostedToolName": "generate_image",
       "sdkToolName": "generate_image",
-      "hostedSchemaSha256": "4b0e31511ce8ff89c6d32fe3c82c071b35ce215e9cb1722fc56db8b9ba6202fa",
+      "hostedSchemaSha256": "1c92492d5436def5b23879cb5c56e9b6cee9fdbaf5a9751da97c31f3112a6993",
       "hostedRequired": [
         "prompt"
       ],
@@ -59,7 +59,7 @@
       "executionMode": "direct",
       "hostedToolName": "edit_image",
       "sdkToolName": "edit_image",
-      "hostedSchemaSha256": "356c794e8dc1a0ed981f7bfab98e85c5856054450e7caf79258d8717361f2049",
+      "hostedSchemaSha256": "7ebdad19bf2b9ab8391e6188c1c931b8b0aa56c91892fd07553b0d9a6502263f",
       "hostedRequired": [
         "prompt"
       ],

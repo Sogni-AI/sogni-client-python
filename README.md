@@ -123,19 +123,23 @@ only model an account's free monthly render credits can be spent on over the
 API — every other model needs paid credits, so a brand-new key would otherwise
 fail on its first call. It is an 8-step model, hence `steps=8`.
 
-## Edit an image with Krea 2 Identity Edit
+## Edit an image with Krea 2 Edit V2
 
 Worker image projects accept `output_format="png"`, `"jpg"`, or `"webp"`.
 Set `embed_prompt_metadata=False` to omit embedded prompt and generation settings.
 Image strength and seed values of `0` are preserved.
 
-Pass one or two local reference images through `context_images`. For two-image
-edits, place the base scene first and the identity or detail reference second.
+Pass one or two local reference images through `context_images` (512–2048 px on either edge).
+For two-image edits, place the base scene first and the identity or detail reference second.
+Use `krea2_identity_edit_v2` for identity-preserving edits (`steps=8`, `guidance=1`),
+`krea2_general_edit_v2` for general instruction edits, or the uncensored
+`dark_beast_krea2_identity_edit_v2` / `dark_beast_krea2_general_edit_v2` variants
+(legacy v1.2 `krea2_identity_edit_v1_2` and `dark_beast_krea2_identity_edit_v1_2` remain supported).
 
 ```python
 project = await sogni.projects.create(
     type="image",
-    model_id="krea2_identity_edit_v1_2",
+    model_id="krea2_identity_edit_v2",
     positive_prompt=(
         "Change only the jacket to vivid sapphire blue. Preserve the exact "
         "facial identity, expression, framing, background, and lighting."
@@ -143,7 +147,7 @@ project = await sogni.projects.create(
     number_of_media=1,
     width=1024,
     height=1024,
-    steps=10,
+    steps=8,
     guidance=1,
     token_type="spark",
     context_images=["reference.png"],
