@@ -171,7 +171,7 @@ from .worlds import (
     is_world_build_terminal,
 )
 
-__version__ = "5.101.0"
+__version__ = "5.102.0"
 
 __all__ = [
     "ACCOUNT_RESTORABLE_ERROR_CODE",
