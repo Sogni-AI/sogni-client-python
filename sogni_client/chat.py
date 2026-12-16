@@ -841,8 +841,23 @@ class ChatToolsApi:
         },
         "qwen-lightning": "qwen_image_edit_2511_fp8_lightning",
         "qwen": "qwen_image_edit_2511_fp8",
+        "krea-identity-edit": "krea2_identity_edit_v1_2",
         "krea2-identity-edit": "krea2_identity_edit_v1_2",
         "krea-2-identity-edit": "krea2_identity_edit_v1_2",
+        "dark-beast-krea2-identity-edit": "dark_beast_krea2_identity_edit_v1_2",
+        "dark-beast-krea-2-identity-edit": "dark_beast_krea2_identity_edit_v1_2",
+        "krea-identity-edit-v2": "krea2_identity_edit_v2",
+        "krea2-identity-edit-v2": "krea2_identity_edit_v2",
+        "krea-2-identity-edit-v2": "krea2_identity_edit_v2",
+        "krea-general-edit-v2": "krea2_general_edit_v2",
+        "krea2-general-edit-v2": "krea2_general_edit_v2",
+        "krea-2-general-edit-v2": "krea2_general_edit_v2",
+        "dark-beast-krea2-identity-edit-v2": "dark_beast_krea2_identity_edit_v2",
+        "dark-beast-krea-2-identity-edit-v2": "dark_beast_krea2_identity_edit_v2",
+        "dark-beast-krea-identity-edit-v2": "dark_beast_krea2_identity_edit_v2",
+        "dark-beast-krea2-general-edit-v2": "dark_beast_krea2_general_edit_v2",
+        "dark-beast-krea-2-general-edit-v2": "dark_beast_krea2_general_edit_v2",
+        "dark-beast-krea-general-edit-v2": "dark_beast_krea2_general_edit_v2",
     }
     # Existing "minimax-h3-*-turbo" selectors stay on LightX2V Turbo; FastH3 is the
     # separate FastVideo VSA four-step engine and needs its own explicit aliases.

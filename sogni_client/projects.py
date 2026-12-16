@@ -343,10 +343,21 @@ _EXTENDED_IMAGE_SIZE_MODEL_IDS = {
     "qwen_image_2512_fp8",
     "qwen_image_2512_fp8_lightning",
 }
-_KREA_IDENTITY_EDIT_MODEL_IDS = {
+_KREA_EDIT_MODEL_IDS = {
     "krea2_identity_edit_v1_2",
     "dark_beast_krea2_identity_edit_v1_2",
+    "krea2_identity_edit_v2",
+    "krea2_general_edit_v2",
+    "dark_beast_krea2_identity_edit_v2",
+    "dark_beast_krea2_general_edit_v2",
 }
+_KREA_IDENTITY_EDIT_MODEL_IDS = _KREA_EDIT_MODEL_IDS
+
+
+def _is_krea_edit_model(model_id: str) -> bool:
+    return model_id in _KREA_EDIT_MODEL_IDS or "identity_edit" in model_id
+
+
 # FLUX 3 Image Klein: text-to-image, start image and edits from 1-10 references, 256-4096px.
 FLUX3_IMAGE_KLEIN_MODEL_ID = "flux3_image_klein_sd_int8_convrot"
 _PROJECT_TIMEOUT_SECONDS = 2 * 60
@@ -5449,7 +5460,7 @@ class ProjectsApi(EventEmitter):
                 if data["modelId"] == FLUX3_IMAGE_KLEIN_MODEL_ID
                 or is_seedream_model(data["modelId"])
                 else 2
-                if "kontext" in data["modelId"] or "identity_edit" in data["modelId"]
+                if "kontext" in data["modelId"] or _is_krea_edit_model(data["modelId"])
                 else 3
             )
             if len(contexts) > max_context:
