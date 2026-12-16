@@ -356,6 +356,8 @@ _KREA_IDENTITY_EDIT_MODEL_IDS = _KREA_EDIT_MODEL_IDS
 
 def _is_krea_edit_model(model_id: str) -> bool:
     return model_id in _KREA_EDIT_MODEL_IDS or "identity_edit" in model_id
+
+
 # FLUX 3 Image Klein: text-to-image, start image and edits from 1-10 references, 256-4096px.
 FLUX3_IMAGE_KLEIN_MODEL_ID = "flux3_image_klein_sd_int8_convrot"
 _PROJECT_TIMEOUT_SECONDS = 2 * 60

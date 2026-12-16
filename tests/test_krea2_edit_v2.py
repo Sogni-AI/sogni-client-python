@@ -123,9 +123,9 @@ def test_chat_edit_selector_resolution(selector: str, expected: str) -> None:
 
 def test_hosted_tools_json_includes_krea2_edit_v2_selectors_and_lora_compatibility() -> None:
     data = json.loads(
-        (Path(__file__).resolve().parents[1] / "sogni_client" / "data" / "hosted_tools.json").read_text(
-            encoding="utf-8"
-        )
+        (
+            Path(__file__).resolve().parents[1] / "sogni_client" / "data" / "hosted_tools.json"
+        ).read_text(encoding="utf-8")
     )
     by_name = {entry["function"]["name"]: entry["function"] for entry in data["tools"]}
 
@@ -137,5 +137,9 @@ def test_hosted_tools_json_includes_krea2_edit_v2_selectors_and_lora_compatibili
         assert sel in edit_props["model"]["description"]
         assert sel in edit_props["loras"]["description"]
 
-    for model_id in (*V2_MODEL_IDS, "krea2_identity_edit_v1_2", "dark_beast_krea2_identity_edit_v1_2"):
+    for model_id in (
+        *V2_MODEL_IDS,
+        "krea2_identity_edit_v1_2",
+        "dark_beast_krea2_identity_edit_v1_2",
+    ):
         assert model_id in gen_props["loras"]["description"]
