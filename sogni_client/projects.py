@@ -1882,7 +1882,7 @@ def _validate_seedance_task(params: dict[str, Any]) -> None:
     if task is not None and task not in {"reference", "edit", "extend"}:
         raise _api_error("seedanceTaskType must be reference, edit, or extend.")
     if task is not None and not supports_task_type:
-        raise _api_error("seedanceTaskType is supported only by Seedance 2.5.")
+        raise _api_error("seedanceTaskType is supported only by Seedance 2.5 and 2.6.")
     if not supports_task_type:
         return
     name = "Seedance 2.6" if is_26 else "Seedance 2.5"
@@ -2051,14 +2051,14 @@ def _validate_video_export_options(params: dict[str, Any]) -> None:
     if output_format is not None and output_format not in {"mp4", "mov"}:
         raise _api_error("Video outputFormat must be mp4 or mov.")
     if output_format == "mov" and not (is_25 or is_happywan):
-        raise _api_error("MOV output is supported only by Seedance 2.5 and HappyWan.")
+        raise _api_error("MOV output is supported only by Seedance 2.5 and 2.6, and HappyWan.")
     if return_last_frame is not None and not isinstance(return_last_frame, bool):
         raise _api_error("returnLastFrame must be a boolean.")
     if return_last_frame is True and not (
         is_25 or is_minimax_h3_model(params["modelId"]) or is_happywan
     ):
         raise _api_error(
-            "Last-frame export is supported only by Seedance 2.5, MiniMax H3, and HappyWan."
+            "Last-frame export is supported only by Seedance 2.5 and 2.6, MiniMax H3, and HappyWan."
         )
 
 

@@ -969,12 +969,12 @@ def test_seedance25_export_options_reach_the_wire_and_are_validated() -> None:
         _seedance_request(outputFormat="avi")
     assert raised.value.status == 400
     with pytest.raises(
-        ApiError, match=r"^MOV output is supported only by Seedance 2\.5 and HappyWan\.$"
+        ApiError, match=r"^MOV output is supported only by Seedance 2\.5 and 2\.6, and HappyWan\.$"
     ):
         _seedance_request(modelId="seedance-2-0", outputFormat="mov")
     with pytest.raises(
         ApiError,
-        match=r"^Last-frame export is supported only by Seedance 2\.5, MiniMax H3, and HappyWan\.$",
+        match=r"^Last-frame export is supported only by Seedance 2\.5 and 2\.6, MiniMax H3, and HappyWan\.$",
     ):
         _seedance_request(modelId="seedance-2-0", returnLastFrame=True)
     with pytest.raises(ApiError, match=r"^returnLastFrame must be a boolean\.$"):
@@ -1239,7 +1239,9 @@ def test_seedance_mini_uncensored_keeps_its_id_and_every_mini_limit(model_id: st
             mini(**overrides)
     with pytest.raises(ApiError, match="audio references require at least one image or video"):
         mini(referenceAudioUrls=["https://cdn.example/voice.mp3"])
-    with pytest.raises(ApiError, match="supported only by Seedance 2.5"):
+    with pytest.raises(
+        ApiError, match=r"^seedanceTaskType is supported only by Seedance 2\.5 and 2\.6\.$"
+    ):
         mini(referenceVideoUrls=["https://cdn.example/source.mp4"], seedanceTaskType="edit")
 
     assert mini(duration=15)["keyFrames"][0]["frames"] == 15 * 24 + 1
