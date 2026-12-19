@@ -328,6 +328,28 @@ def test_seedance26_selectors_keep_their_own_model_ids() -> None:
     assert not any(selector in animate_photo["videoModel"]["enum"] for selector in family)
 
 
+def test_hosted_tool_text_gives_seedance26_the_25_exports_and_durations() -> None:
+    # Mirrors sogni-protocol's tool text: 2.6 has 2.5's MOV, last-frame export and 4-30 s.
+    definitions = {item["function"]["name"]: item["function"] for item in SogniTools.all}
+    for tool_name in (
+        "generate_video",
+        "animate_photo",
+        "video_to_video",
+        "sound_to_video",
+        "extend_video",
+    ):
+        properties = definitions[tool_name]["parameters"]["properties"]
+        for key in ("outputFormat", "returnLastFrame"):
+            assert "Seedance 2.6" in properties[key]["description"], (tool_name, key)
+    for tool_name, text in (
+        ("animate_photo", "seedance2-5-uncensored, or any Seedance 2.6 selector."),
+        ("generate_video", "4-30s on seedance2-5, seedance2-5-uncensored and Seedance 2.6"),
+        ("sound_to_video", "Seedance 2.5/2.6 render up to 30s in one call"),
+        ("extend_video", "Seedance 2.5/2.6 4-30s"),
+    ):
+        assert text in definitions[tool_name]["description"], tool_name
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("model_id", "size"),
