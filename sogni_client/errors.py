@@ -27,9 +27,11 @@ API_KEY_ERROR_CODES = {
 
 # Socket error code for a job refused because its model requires a one-time
 # likeness and consent agreement the account has not accepted. Seedance 2.5
-# Uncensored (``seedance-2-5-uncensored``) and Seedance 2.0 Mini Uncensored
-# (``seedance-2-0-mini-uncensored``) require one and share the same agreement
-# (key ``seedance-2-5-uncensored``). The error carries ``consentRequired``
+# Uncensored (``seedance-2-5-uncensored``), Seedance 2.0 Mini Uncensored
+# (``seedance-2-0-mini-uncensored``), and Seedance 2.6 Uncensored and 2.6 Flash
+# Uncensored (``seedance-2-6-uncensored``, ``seedance-2-6-flash-uncensored``)
+# require one and share the same agreement (key ``seedance-2-5-uncensored``).
+# The error carries ``consentRequired``
 # (``{"key", "version", "modelId"}``, where ``modelId`` names the refused model)
 # so apps can open the agreement. It is accepted in a Sogni app; the SDK never accepts it and
 # API-key sessions cannot. Until it is accepted every job for the model fails the

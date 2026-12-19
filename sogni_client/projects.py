@@ -109,6 +109,7 @@ from .utils import (
     is_pixal3d_multiview_model,
     is_relay_vsr_model,
     is_seedance25_model,
+    is_seedance26_model,
     is_seedance_model,
     is_seedream_model,
     is_segmentation_model,
@@ -305,6 +306,11 @@ _SEEDANCE_REFERENCE_LIMITS = {
     "seedance-2-5-flash-uncensored": (10, 5, 5, 20),
     # Seedance 2.5 Uncensored: the same model and limits as Seedance 2.5.
     "seedance-2-5-uncensored": (30, 10, 10, 50),
+    "seedance-2-6": (30, 10, 10, 50),
+    "seedance-2-6-flash": (10, 5, 5, 20),
+    "seedance-2-6-flash-uncensored": (10, 5, 5, 20),
+    # Seedance 2.6 Uncensored: the same model and limits as Seedance 2.6.
+    "seedance-2-6-uncensored": (30, 10, 10, 50),
 }
 
 _SAMPLER_ALIASES = {
@@ -1784,14 +1790,26 @@ def _validate_h3_references(params: dict[str, Any]) -> None:
 
 
 def _validate_seedance_flash_size(params: dict[str, Any]) -> None:
-    if params.get("modelId", params.get("model")) not in {
+    model_id = params.get("modelId", params.get("model"))
+    width, height = params.get("width"), params.get("height")
+    if model_id in {
         "seedance-2-5-flash",
         "seedance-2-5-flash-uncensored",
     }:
+        if width and height and float(width) * float(height) >= (1280 * 720 + 1920 * 1080) / 2:
+            raise _api_error("Seedance 2.5 Flash supports 480p and 720p.")
         return
-    width, height = params.get("width"), params.get("height")
-    if width and height and float(width) * float(height) >= (1280 * 720 + 1920 * 1080) / 2:
-        raise _api_error("Seedance 2.5 Flash supports 480p and 720p.")
+    # Seedance 2.6 has no 480p tier; 2.6 Flash also has no 4K. The bands are
+    # by area, at the same midpoints the server uses.
+    if not is_seedance26_model(model_id) or not (width and height):
+        return
+    pixels = float(width) * float(height)
+    is_sub_720p = pixels < (854 * 480 + 1280 * 720) / 2
+    if model_id in {"seedance-2-6-flash", "seedance-2-6-flash-uncensored"}:
+        if is_sub_720p or pixels >= (1920 * 1080 + 3840 * 2160) / 2:
+            raise _api_error("Seedance 2.6 Flash supports 720p and 1080p.")
+    elif is_sub_720p:
+        raise _api_error("Seedance 2.6 supports 720p, 1080p, and 4K.")
 
 
 def _validate_seedance_draft_fields(params: dict[str, Any]) -> None:
@@ -1859,13 +1877,15 @@ def _validate_seedance_draft_finalize(params: dict[str, Any]) -> None:
 
 def _validate_seedance_task(params: dict[str, Any]) -> None:
     task = params.get("seedanceTaskType")
-    is_25 = is_seedance25_model(params["modelId"])
+    is_26 = is_seedance26_model(params["modelId"])
+    supports_task_type = is_seedance25_model(params["modelId"]) or is_26
     if task is not None and task not in {"reference", "edit", "extend"}:
         raise _api_error("seedanceTaskType must be reference, edit, or extend.")
-    if task is not None and not is_25:
+    if task is not None and not supports_task_type:
         raise _api_error("seedanceTaskType is supported only by Seedance 2.5.")
-    if not is_25:
+    if not supports_task_type:
         return
+    name = "Seedance 2.6" if is_26 else "Seedance 2.5"
     image_urls = _validate_reference_array(params.get("referenceImageUrls"), "referenceImageUrls")
     video_urls = _validate_reference_array(params.get("referenceVideoUrls"), "referenceVideoUrls")
     audio_urls = _validate_reference_array(params.get("referenceAudioUrls"), "referenceAudioUrls")
@@ -1873,16 +1893,16 @@ def _validate_seedance_task(params: dict[str, Any]) -> None:
     has_video = bool(params.get("referenceVideo") or video_urls)
     has_loose = bool(image_urls or has_video or params.get("referenceAudio") or audio_urls)
     if task is None and has_loose:
-        raise _api_error("Seedance 2.5 loose-reference requests require seedanceTaskType.")
+        raise _api_error(f"{name} loose-reference requests require seedanceTaskType.")
     if task is not None and has_frames:
         raise _api_error(
-            "seedanceTaskType is for Seedance 2.5 loose-reference, edit, or extend requests; omit it for first/last-frame generation."
+            f"seedanceTaskType is for {name} loose-reference, edit, or extend requests; omit it for first/last-frame generation."
         )
     if task in {"edit", "extend"} and not has_video:
-        raise _api_error(f"Seedance 2.5 {task} requires at least one reference video.")
+        raise _api_error(f"{name} {task} requires at least one reference video.")
     if task == "reference" and not has_loose:
         raise _api_error(
-            "Seedance 2.5 reference requires at least one loose image, video, or audio reference."
+            f"{name} reference requires at least one loose image, video, or audio reference."
         )
 
 
@@ -2025,7 +2045,8 @@ def _validate_video_export_options(params: dict[str, Any]) -> None:
 
     output_format = params.get("outputFormat")
     return_last_frame = params.get("returnLastFrame")
-    is_25 = is_seedance25_model(params["modelId"])
+    # Seedance 2.6 shares Seedance 2.5's MOV output and last-frame export.
+    is_25 = is_seedance25_model(params["modelId"]) or is_seedance26_model(params["modelId"])
     is_happywan = is_happywan_model(params["modelId"])
     if output_format is not None and output_format not in {"mp4", "mov"}:
         raise _api_error("Video outputFormat must be mp4 or mov.")
@@ -2097,6 +2118,7 @@ def _validate_video_assets(params: dict[str, Any]) -> None:
             raise _api_error(f"{model_id} supports at most {total_max} total asset files.")
         if (
             not is_seedance25_model(model_id)
+            and not is_seedance26_model(model_id)
             and audio_count
             and not image_count
             and not video_count
@@ -3310,7 +3332,9 @@ def create_job_request_message(
                     else 45
                     if is_happywan_model(params["modelId"])
                     else 30
-                    if is_seedance25_model(params["modelId"]) or is_wan3_model(params["modelId"])
+                    if is_seedance25_model(params["modelId"])
+                    or is_seedance26_model(params["modelId"])
+                    or is_wan3_model(params["modelId"])
                     else 15
                     if is_external_video_model(params["modelId"])
                     else 20
@@ -3595,7 +3619,7 @@ class Job(DataEntity):
 
     @property
     def last_frame_url(self) -> str | None:
-        """Exported final-frame image URL (Seedance 2.5 or MiniMax H3 ``returnLastFrame``)."""
+        """Exported final-frame image URL (Seedance 2.5/2.6 or MiniMax H3 ``returnLastFrame``)."""
 
         return self._data.get("lastFrameUrl")
 

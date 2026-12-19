@@ -27,6 +27,7 @@ from sogni_client.utils import (
     is_ltx_model,
     is_model_artifact_model,
     is_seedance25_model,
+    is_seedance26_model,
     is_seedance_model,
     is_segmentation_model,
     is_video_model,
@@ -137,6 +138,29 @@ def test_seedance25_uncensored_is_seedance25_under_its_own_id() -> None:
         "seedance-2-5"
     )
     assert calculate_video_frames("seedance-2-5-uncensored", 30, 24) == 721
+
+
+def test_seedance26_family_is_its_own_seedance_generation() -> None:
+    for model_id in (
+        "seedance-2-6",
+        "seedance-2-6-uncensored",
+        "seedance-2-6-flash",
+        "seedance-2-6-flash-uncensored",
+    ):
+        assert is_seedance_model(model_id) is True
+        assert is_seedance26_model(model_id) is True
+        # Never classified as 2.5: 2.6 has no 480p tier or draft mode.
+        assert is_seedance25_model(model_id) is False
+        assert is_video_model(model_id) is True
+        assert is_external_video_model(model_id) is True
+        assert get_video_workflow_type(model_id) == get_video_workflow_type("seedance-2-5")
+        assert calculate_video_frames(model_id, 30, 24) == 721
+        assert calculate_video_frames(model_id, 10, 24) == 241
+    for near_miss in ("seedance2-6", "seedance-2-6-ultra", "seedance-2-6-spicy"):
+        assert is_seedance_model(near_miss) is False
+        assert is_seedance26_model(near_miss) is False
+        assert is_video_model(near_miss) is False
+    assert is_seedance26_model("seedance-2-5") is False
 
 
 def test_seedance_mini_uncensored_is_mini_under_its_own_id() -> None:
