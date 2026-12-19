@@ -883,7 +883,8 @@ the same.
 defaults to `mp4`) and export a separate image of the final frame
 (`return_last_frame=True`). The frame is available as `job.last_frame_url`, and
 `await job.get_last_frame_url()` mints a fresh signed URL for it, ready to use as
-the first frame of a follow-up clip. Both options are Seedance 2.5 only:
+the first frame of a follow-up clip. Among Seedance models, both options are
+Seedance 2.5 and Seedance 2.6 only:
 `projects.create()` raises `ApiError` before sending anything for another model,
 for an output format other than `mp4`/`mov`, or for a non-boolean
 `return_last_frame`. Chat tool results list `lastFrameUrls` when a frame was
@@ -917,6 +918,41 @@ when the server supplies it, `job.seedance_draft_final_resolution`.
 ## Seedance 2.5 Flash
 
 Seedance 2.5 Flash uses `seedance-2-5-flash` (hosted selector `seedance2-5-flash`). It generates 4–30 seconds at 480p or 720p with native audio and provider moderation.
+
+## Seedance 2.6 and Seedance 2.6 Flash
+
+Seedance 2.6 (`seedance-2-6`, hosted selector `seedance2-6`) and Seedance 2.6
+Uncensored (`seedance-2-6-uncensored`, hosted selector `seedance2-6-uncensored`)
+render 4–30 seconds at 24 fps in 720p, 1080p, or 4K, with native audio,
+first/last-frame conditioning, MP4/MOV output (`output_format`), last-frame
+export (`return_last_frame=True`), `seedance_task_type` (`"reference"`, `"edit"`,
+or `"extend"`) for loose-reference requests, and up to 30 images, 10 videos, and
+10 audios (50 files total). Seedance 2.6 Flash (`seedance-2-6-flash`, hosted
+selector `seedance2-6-flash`) and Seedance 2.6 Flash Uncensored
+(`seedance-2-6-flash-uncensored`, hosted selector
+`seedance2-6-flash-uncensored`) have the same options at 720p or 1080p, with up
+to 10 images, 5 videos, and 5 audios (20 files total).
+
+Seedance 2.6 has no 480p tier and no draft mode: `projects.create()` and
+`estimate_video_cost()` raise `ApiError` for a sub-720p size (or 4K on Flash),
+and `seedance_draft` stays Seedance 2.5 only. Chat tool calls default the 2.6
+models to 1280x720. The Uncensored editions keep their own model ids and share
+the one-time likeness and consent agreement described below (error 4103 until
+it is accepted in a Sogni app).
+
+```python
+project = await sogni.projects.create(
+    type="video",
+    model_id="seedance-2-6",
+    positive_prompt="A slow dolly shot through a rain-lit market at night",
+    duration=10,
+    width=1920,
+    height=1080,
+    output_format="mov",
+    return_last_frame=True,
+    token_type="spark",
+)
+```
 
 ## Seedance 2.5 Uncensored and Seedance 2.0 Mini Uncensored
 
@@ -1664,7 +1700,8 @@ Two-Stage 720p/1080p/2K ids, FastH3 Reference
 `minimax-h3-fastvideo-omni-int8_r2v_turbo` with its Two-Stage id (catalog and
 Personal LoRAs), plus intermediate
 keyframes on every mode but t2v),
-Seedance 2.5, Seedance 2.5 Uncensored and Seedance 2.0 Mini Uncensored, Wan 3
+Seedance 2.5, Seedance 2.5 Uncensored, Seedance 2.6 and 2.6 Flash (with their
+Uncensored editions) and Seedance 2.0 Mini Uncensored, Wan 3
 and Wan 3.0 Enhanced,
 RTX VSR, MiniMax Music 3, Qwen3-TTS speech and voice cloning, SAM 3 image
 segmentation, Pixal3D image-to-3D, FlashVSR v1.1 and RelayVSR promptless video upscaling,
