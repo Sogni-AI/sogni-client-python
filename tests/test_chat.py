@@ -294,6 +294,90 @@ def test_seedance25_uncensored_selector_keeps_its_own_model_id() -> None:
     assert "seedance2-5-uncensored" not in animate_photo["videoModel"]["enum"]
 
 
+def test_seedance26_selectors_keep_their_own_model_ids() -> None:
+    family = {
+        "seedance2-6": "seedance-2-6",
+        "seedance2-6-flash": "seedance-2-6-flash",
+        "seedance2-6-flash-uncensored": "seedance-2-6-flash-uncensored",
+        # Uncensored ids never route to their moderated siblings.
+        "seedance2-6-uncensored": "seedance-2-6-uncensored",
+    }
+    for tool_name, args in (
+        ("generate_video", {}),
+        ("generate_video", {"referenceImageIndices": [-1]}),
+        ("video_to_video", {}),
+        ("sound_to_video", {}),
+    ):
+        for selector, canonical in family.items():
+            for requested in (selector, canonical):
+                resolved = ChatToolsApi._resolve_model(tool_name, {**args, "videoModel": requested})
+                assert resolved == canonical, (tool_name, requested)
+
+    definitions = {item["function"]["name"]: item for item in SogniTools.all}
+    for tool_name in (
+        "generate_video",
+        "sound_to_video",
+        "video_to_video",
+        "extend_video",
+        "replace_video_segment",
+    ):
+        enum = definitions[tool_name]["function"]["parameters"]["properties"]["videoModel"]["enum"]
+        start = enum.index("seedance2-5-uncensored") + 1
+        assert enum[start : start + 4] == list(family), tool_name
+    animate_photo = definitions["animate_photo"]["function"]["parameters"]["properties"]
+    assert not any(selector in animate_photo["videoModel"]["enum"] for selector in family)
+
+
+def test_hosted_tool_text_gives_seedance26_the_25_exports_and_durations() -> None:
+    # Mirrors sogni-protocol's tool text: 2.6 has 2.5's MOV, last-frame export and 4-30 s.
+    definitions = {item["function"]["name"]: item["function"] for item in SogniTools.all}
+    for tool_name in (
+        "generate_video",
+        "animate_photo",
+        "video_to_video",
+        "sound_to_video",
+        "extend_video",
+    ):
+        properties = definitions[tool_name]["parameters"]["properties"]
+        for key in ("outputFormat", "returnLastFrame"):
+            assert "Seedance 2.6" in properties[key]["description"], (tool_name, key)
+    for tool_name, text in (
+        ("animate_photo", "seedance2-5-uncensored, or any Seedance 2.6 selector."),
+        ("generate_video", "4-30s on seedance2-5, seedance2-5-uncensored and Seedance 2.6"),
+        ("sound_to_video", "Seedance 2.5/2.6 render up to 30s in one call"),
+        ("extend_video", "Seedance 2.5/2.6 4-30s"),
+    ):
+        assert text in definitions[tool_name]["description"], tool_name
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model_id", "size"),
+    [
+        ("seedance-2-6", (1280, 720)),
+        ("seedance-2-6-uncensored", (1280, 720)),
+        ("seedance-2-6-flash", (1280, 720)),
+        ("seedance-2-6-flash-uncensored", (1280, 720)),
+        # Existing defaults are unchanged.
+        ("seedance-2-5", (768, 512)),
+    ],
+)
+async def test_chat_tools_default_seedance26_to_720p(model_id: str, size: tuple[int, int]) -> None:
+    class VideoProjects(FakeProjects):
+        async def wait_for_models(self, _timeout: float) -> list[dict[str, Any]]:
+            return [{"id": model_id, "media": "video", "workerCount": 4}]
+
+    projects = VideoProjects()
+    api = ChatToolsApi(projects)  # type: ignore[arg-type]
+    call = tool_call("generate_video", json.dumps({"prompt": "Harbor", "videoModel": model_id}))
+
+    assert (await api.execute(call))["success"] is True
+    created = projects.created[0]
+    assert created["modelId"] == model_id
+    assert (created["width"], created["height"]) == size
+    assert (created["fps"], created["duration"]) == (24, 5)
+
+
 def test_seedance_mini_uncensored_selector_keeps_its_own_model_id() -> None:
     # Never seedance-2-0-mini or seedance-2-0, including on the sound and v2v
     # paths where the plain seedance2-mini selector does not stay on Mini.

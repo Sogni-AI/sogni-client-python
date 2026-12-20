@@ -969,12 +969,12 @@ def test_seedance25_export_options_reach_the_wire_and_are_validated() -> None:
         _seedance_request(outputFormat="avi")
     assert raised.value.status == 400
     with pytest.raises(
-        ApiError, match=r"^MOV output is supported only by Seedance 2\.5 and HappyWan\.$"
+        ApiError, match=r"^MOV output is supported only by Seedance 2\.5 and 2\.6, and HappyWan\.$"
     ):
         _seedance_request(modelId="seedance-2-0", outputFormat="mov")
     with pytest.raises(
         ApiError,
-        match=r"^Last-frame export is supported only by Seedance 2\.5, MiniMax H3, and HappyWan\.$",
+        match=r"^Last-frame export is supported only by Seedance 2\.5 and 2\.6, MiniMax H3, and HappyWan\.$",
     ):
         _seedance_request(modelId="seedance-2-0", returnLastFrame=True)
     with pytest.raises(ApiError, match=r"^returnLastFrame must be a boolean\.$"):
@@ -1080,6 +1080,121 @@ def test_seedance_flash_rejects_1080p_and_draft(model_id: str) -> None:
         _seedance_request(modelId=model_id, seedanceDraft=True)
 
 
+def _urls(kind: str, count: int, extension: str) -> list[str]:
+    return [f"https://cdn.example/{kind}-{index}.{extension}" for index in range(count)]
+
+
+@pytest.mark.parametrize(
+    ("model_id", "images", "videos", "audios", "largest"),
+    [
+        ("seedance-2-6", 30, 10, 10, (3840, 2160)),
+        ("seedance-2-6-uncensored", 30, 10, 10, (3840, 2160)),
+        ("seedance-2-6-flash", 10, 5, 5, (1920, 1080)),
+        ("seedance-2-6-flash-uncensored", 10, 5, 5, (1920, 1080)),
+    ],
+)
+def test_seedance26_keeps_its_id_limits_and_options(
+    model_id: str, images: int, videos: int, audios: int, largest: tuple[int, int]
+) -> None:
+    def v26(**overrides: Any) -> dict[str, Any]:
+        return _seedance_request(modelId=model_id, **overrides)
+
+    width, height = largest
+    maximum = v26(
+        referenceImageUrls=_urls("image", images, "jpg"),
+        referenceVideoUrls=_urls("video", videos, "mp4"),
+        referenceAudioUrls=_urls("audio", audios, "mp3"),
+        seedanceTaskType="reference",
+        duration=30,
+        width=width,
+        height=height,
+        outputFormat="mov",
+        returnLastFrame=True,
+    )
+    frame = maximum["keyFrames"][0]
+    assert frame["modelID"] == model_id
+    assert maximum["supportsSeedanceImageConsent"] is True
+    assert len(frame["referenceImageURLs"]) == images
+    assert len(frame["referenceVideoURLs"]) == videos
+    assert len(frame["referenceAudioURLs"]) == audios
+    assert frame["frames"] == 30 * 24 + 1
+    assert (frame["width"], frame["height"]) == largest
+    assert maximum["outputFormat"] == "mov"
+    assert frame["returnLastFrame"] is True
+
+    for size in ((1280, 720), (1920, 1080)):
+        assert (v26(width=size[0], height=size[1])["keyFrames"][0]["width"]) == size[0]
+    # Audio-only loose references are valid, as on Seedance 2.5.
+    audio_only = v26(
+        referenceAudioUrls=["https://cdn.example/voice.mp3"], seedanceTaskType="reference"
+    )
+    assert audio_only["keyFrames"][0]["seedanceTaskType"] == "reference"
+    for task in ("edit", "extend"):
+        edited = v26(referenceVideoUrls=["https://cdn.example/source.mp4"], seedanceTaskType=task)
+        assert edited["keyFrames"][0]["seedanceTaskType"] == task
+    with pytest.raises(ApiError, match=r"^Seedance 2\.6 loose-reference requests require"):
+        v26(referenceVideoUrls=["https://cdn.example/source.mp4"])
+    with pytest.raises(
+        ApiError, match=r"^Seedance 2\.6 edit requires at least one reference video"
+    ):
+        v26(seedanceTaskType="edit")
+    with pytest.raises(ApiError, match=f"{model_id} supports at most {images} image assets"):
+        v26(referenceImageUrls=_urls("image", images + 1, "jpg"), seedanceTaskType="reference")
+    for duration in (31, 3):
+        with pytest.raises(ValueError, match="between 4 and 30"):
+            v26(duration=duration)
+    # Draft mode stays Seedance 2.5 only.
+    with pytest.raises(ApiError, match="supported only by Seedance 2.5"):
+        v26(seedanceDraft=True)
+    # No 480p tier, including the 21:9 480p canvas.
+    for small in ((854, 480), (992, 432)):
+        with pytest.raises(ApiError, match="720p"):
+            v26(width=small[0], height=small[1])
+
+
+@pytest.mark.parametrize("model_id", ["seedance-2-6", "seedance-2-6-uncensored"])
+def test_seedance26_rejects_480p(model_id: str) -> None:
+    with pytest.raises(ApiError, match=r"^Seedance 2\.6 supports 720p, 1080p, and 4K\.$"):
+        _seedance_request(modelId=model_id, width=854, height=480)
+
+
+@pytest.mark.parametrize("model_id", ["seedance-2-6-flash", "seedance-2-6-flash-uncensored"])
+def test_seedance26_flash_rejects_480p_and_4k(model_id: str) -> None:
+    for width, height in ((854, 480), (3840, 2160)):
+        with pytest.raises(ApiError, match=r"^Seedance 2\.6 Flash supports 720p and 1080p\.$"):
+            _seedance_request(modelId=model_id, width=width, height=height)
+
+
+@pytest.mark.asyncio
+async def test_seedance26_estimates_validate_the_size_band() -> None:
+    api = ProjectsApi(FakeClient())
+    api.client.socket.get = AsyncMock(
+        return_value={
+            "quote": {
+                "project": {"costInToken": 1, "costInUSD": 0.1, "costInSpark": 2, "costInSogni": 3}
+            }
+        }
+    )
+    await api.estimate_video_cost(
+        model="seedance-2-6", token_type="spark", width=1920, height=1080, duration=20, fps=24
+    )
+    path, _query = api.client.socket.get.await_args.args
+    assert path.endswith("/spark/seedance-2-6/1920/1080/481/24")
+    with pytest.raises(ApiError, match="Seedance 2.6 supports 720p"):
+        await api.estimate_video_cost(
+            model="seedance-2-6", token_type="spark", width=854, height=480, duration=5, fps=24
+        )
+    with pytest.raises(ApiError, match="Seedance 2.6 Flash supports 720p and 1080p"):
+        await api.estimate_video_cost(
+            model="seedance-2-6-flash",
+            token_type="spark",
+            width=3840,
+            height=2160,
+            duration=5,
+            fps=24,
+        )
+
+
 @pytest.mark.parametrize("model_id", ["seedance-2-0-mini", "seedance-2-0-mini-uncensored"])
 def test_seedance_mini_uncensored_keeps_its_id_and_every_mini_limit(model_id: str) -> None:
     def mini(**overrides: Any) -> dict[str, Any]:
@@ -1124,7 +1239,9 @@ def test_seedance_mini_uncensored_keeps_its_id_and_every_mini_limit(model_id: st
             mini(**overrides)
     with pytest.raises(ApiError, match="audio references require at least one image or video"):
         mini(referenceAudioUrls=["https://cdn.example/voice.mp3"])
-    with pytest.raises(ApiError, match="supported only by Seedance 2.5"):
+    with pytest.raises(
+        ApiError, match=r"^seedanceTaskType is supported only by Seedance 2\.5 and 2\.6\.$"
+    ):
         mini(referenceVideoUrls=["https://cdn.example/source.mp4"], seedanceTaskType="edit")
 
     assert mini(duration=15)["keyFrames"][0]["frames"] == 15 * 24 + 1

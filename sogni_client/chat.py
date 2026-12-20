@@ -43,6 +43,7 @@ from .utils import (
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
     is_minimax_h3_reference_model,
+    is_seedance26_model,
     is_seedream_model,
     is_wan3_model,
     new_id,
@@ -879,6 +880,11 @@ class ChatToolsApi:
         "seedance2-5-flash-uncensored": "seedance-2-5-flash-uncensored",
         # Seedance 2.5 Uncensored keeps its own id; never route it to seedance-2-5.
         "seedance2-5-uncensored": "seedance-2-5-uncensored",
+        "seedance2-6": "seedance-2-6",
+        "seedance2-6-flash": "seedance-2-6-flash",
+        "seedance2-6-flash-uncensored": "seedance-2-6-flash-uncensored",
+        # Seedance 2.6 Uncensored keeps its own id; never route it to seedance-2-6.
+        "seedance2-6-uncensored": "seedance-2-6-uncensored",
         "minimax-h3": "minimax-h3-fl2va-fp8_t2v",
         "minimax-h3-t2v": "minimax-h3-fl2va-fp8_t2v",
         "minimax-h3-turbo": "minimax-h3-fl2va-fp8_t2v_turbo",
@@ -937,6 +943,10 @@ class ChatToolsApi:
         "seedance2-5-flash": "seedance-2-5-flash",
         "seedance2-5-flash-uncensored": "seedance-2-5-flash-uncensored",
         "seedance2-5-uncensored": "seedance-2-5-uncensored",
+        "seedance2-6": "seedance-2-6",
+        "seedance2-6-flash": "seedance-2-6-flash",
+        "seedance2-6-flash-uncensored": "seedance-2-6-flash-uncensored",
+        "seedance2-6-uncensored": "seedance-2-6-uncensored",
         "minimax-h3": "minimax-h3-fl2va-fp8_i2v",
         "minimax-h3-i2v": "minimax-h3-fl2va-fp8_i2v",
         "minimax-h3-flf2v": "minimax-h3-fl2va-fp8_flf2v",
@@ -996,6 +1006,10 @@ class ChatToolsApi:
         "seedance2-5-flash": "seedance-2-5-flash",
         "seedance2-5-flash-uncensored": "seedance-2-5-flash-uncensored",
         "seedance2-5-uncensored": "seedance-2-5-uncensored",
+        "seedance2-6": "seedance-2-6",
+        "seedance2-6-flash": "seedance-2-6-flash",
+        "seedance2-6-flash-uncensored": "seedance-2-6-flash-uncensored",
+        "seedance2-6-uncensored": "seedance-2-6-uncensored",
         "ltx25-ia2v": "ltx25-22b-int8_ia2v_distilled",
         "ltx25-a2v": "ltx25-22b-int8_a2v_distilled",
         "ltx23-ia2v": "ltx23-22b-fp8_ia2v_distilled",
@@ -1042,6 +1056,10 @@ class ChatToolsApi:
         "seedance2-5-flash": "seedance-2-5-flash",
         "seedance2-5-flash-uncensored": "seedance-2-5-flash-uncensored",
         "seedance2-5-uncensored": "seedance-2-5-uncensored",
+        "seedance2-6": "seedance-2-6",
+        "seedance2-6-flash": "seedance-2-6-flash",
+        "seedance2-6-flash-uncensored": "seedance-2-6-flash-uncensored",
+        "seedance2-6-uncensored": "seedance-2-6-uncensored",
         "happywan": "happywan",
         "happy-wan": "happywan",
         "happywan-1.0": "happywan",
@@ -1368,7 +1386,7 @@ class ChatToolsApi:
                         )
                     project_params["transparentBackground"] = True
             if media == "video":
-                # Seedance 2.5 and HappyWan export/task options; projects.create validates them.
+                # Seedance 2.5/2.6 and HappyWan export/task options; projects.create validates them.
                 return_last_frame = args.get("returnLastFrame", args.get("return_last_frame"))
                 if return_last_frame is not None:
                     project_params["returnLastFrame"] = return_last_frame
@@ -1388,6 +1406,10 @@ class ChatToolsApi:
                 if is_happywan_model(model_id):
                     project_params.setdefault("width", 1920)
                     project_params.setdefault("height", 1080)
+                elif is_seedance26_model(model_id):
+                    # Seedance 2.6 has no 480p tier; default to 720p like the JS SDK.
+                    project_params.setdefault("width", 1280)
+                    project_params.setdefault("height", 720)
                 else:
                     project_params.setdefault("width", 768)
                     project_params.setdefault("height", 512)

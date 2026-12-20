@@ -49,6 +49,10 @@ _SEEDANCE_VIDEO_MODEL_IDS = {
     "seedance-2-5-flash",
     "seedance-2-5-flash-uncensored",
     "seedance-2-5-uncensored",
+    "seedance-2-6",
+    "seedance-2-6-flash",
+    "seedance-2-6-flash-uncensored",
+    "seedance-2-6-uncensored",
 }
 _HAPPYHORSE_VIDEO_MODEL_IDS = {
     "happyhorse-1.1-t2v",
@@ -229,6 +233,24 @@ def is_seedance25_model(model_id: str) -> bool:
         "seedance-2-5-flash",
         "seedance-2-5-flash-uncensored",
         "seedance-2-5-uncensored",
+    }
+
+
+def is_seedance26_model(model_id: str) -> bool:
+    """Seedance 2.6, 2.6 Uncensored, 2.6 Flash, or 2.6 Flash Uncensored.
+
+    They share Seedance 2.5's 4-30 s range, task types, MOV output and
+    last-frame export, but not its 480p tier or draft mode: Seedance 2.6 and
+    2.6 Uncensored render 720p, 1080p, and 4K; the Flash pair renders 720p and
+    1080p. Each Uncensored id keeps its own id (never rewritten to its
+    moderated sibling). Mirrors the TypeScript ``isSeedance26Model``.
+    """
+
+    return model_id in {
+        "seedance-2-6",
+        "seedance-2-6-uncensored",
+        "seedance-2-6-flash",
+        "seedance-2-6-flash-uncensored",
     }
 
 
