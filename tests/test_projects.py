@@ -1146,10 +1146,13 @@ def test_seedance26_keeps_its_id_limits_and_options(
     # Draft mode stays Seedance 2.5 only.
     with pytest.raises(ApiError, match="supported only by Seedance 2.5"):
         v26(seedanceDraft=True)
-    # No 480p tier, including the 21:9 480p canvas.
+    # 2.6 has no 480p tier, including the 21:9 480p canvas; 2.6 Flash renders 480p.
     for small in ((854, 480), (992, 432)):
-        with pytest.raises(ApiError, match="720p"):
-            v26(width=small[0], height=small[1])
+        if "flash" in model_id:
+            assert v26(width=small[0], height=small[1])["keyFrames"][0]["width"] == small[0]
+        else:
+            with pytest.raises(ApiError, match="720p"):
+                v26(width=small[0], height=small[1])
 
 
 @pytest.mark.parametrize("model_id", ["seedance-2-6", "seedance-2-6-uncensored"])
@@ -1159,10 +1162,12 @@ def test_seedance26_rejects_480p(model_id: str) -> None:
 
 
 @pytest.mark.parametrize("model_id", ["seedance-2-6-flash", "seedance-2-6-flash-uncensored"])
-def test_seedance26_flash_rejects_480p_and_4k(model_id: str) -> None:
-    for width, height in ((854, 480), (3840, 2160)):
-        with pytest.raises(ApiError, match=r"^Seedance 2\.6 Flash supports 720p and 1080p\.$"):
-            _seedance_request(modelId=model_id, width=width, height=height)
+def test_seedance26_flash_accepts_480p_and_rejects_4k(model_id: str) -> None:
+    for width, height in ((854, 480), (480, 854), (640, 640), (992, 432)):
+        frame = _seedance_request(modelId=model_id, width=width, height=height)["keyFrames"][0]
+        assert (frame["width"], frame["height"]) == (width, height)
+    with pytest.raises(ApiError, match=r"^Seedance 2\.6 Flash supports 480p, 720p, and 1080p\.$"):
+        _seedance_request(modelId=model_id, width=3840, height=2160)
 
 
 @pytest.mark.asyncio
@@ -1184,7 +1189,12 @@ async def test_seedance26_estimates_validate_the_size_band() -> None:
         await api.estimate_video_cost(
             model="seedance-2-6", token_type="spark", width=854, height=480, duration=5, fps=24
         )
-    with pytest.raises(ApiError, match="Seedance 2.6 Flash supports 720p and 1080p"):
+    await api.estimate_video_cost(
+        model="seedance-2-6-flash", token_type="spark", width=854, height=480, duration=5, fps=24
+    )
+    path, _query = api.client.socket.get.await_args.args
+    assert path.endswith("/spark/seedance-2-6-flash/854/480/121/24")
+    with pytest.raises(ApiError, match="Seedance 2.6 Flash supports 480p, 720p, and 1080p"):
         await api.estimate_video_cost(
             model="seedance-2-6-flash",
             token_type="spark",

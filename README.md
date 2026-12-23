@@ -930,12 +930,13 @@ or `"extend"`) for loose-reference requests, and up to 30 images, 10 videos, and
 10 audios (50 files total). Seedance 2.6 Flash (`seedance-2-6-flash`, hosted
 selector `seedance2-6-flash`) and Seedance 2.6 Flash Uncensored
 (`seedance-2-6-flash-uncensored`, hosted selector
-`seedance2-6-flash-uncensored`) have the same options at 720p or 1080p, with up
-to 10 images, 5 videos, and 5 audios (20 files total).
+`seedance2-6-flash-uncensored`) have the same options at 480p, 720p, or 1080p,
+with up to 10 images, 5 videos, and 5 audios (20 files total).
 
-Seedance 2.6 has no 480p tier and no draft mode: `projects.create()` and
-`estimate_video_cost()` raise `ApiError` for a sub-720p size (or 4K on Flash),
-and `seedance_draft` stays Seedance 2.5 only. Chat tool calls default the 2.6
+Seedance 2.6 and 2.6 Uncensored have no 480p tier, and 2.6 Flash has no 4K:
+`projects.create()` and `estimate_video_cost()` raise `ApiError` for a sub-720p
+size on 2.6 or a 4K size on Flash. No 2.6 model has draft mode;
+`seedance_draft` stays Seedance 2.5 only. Chat tool calls default the 2.6
 models to 1280x720. The Uncensored editions keep their own model ids and share
 the one-time likeness and consent agreement described below (error 4103 until
 it is accepted in a Sogni app).
