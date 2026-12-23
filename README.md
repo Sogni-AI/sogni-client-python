@@ -606,9 +606,10 @@ project = await sogni.projects.create(
 )
 ```
 
-## MiniMax H3 Prism
+## MiniMax H3 Singularity V3
 
-`minimax-h3-prism-int8_r2v` is MiniMax H3 Prism, an optional reference-to-video
+MiniMax H3 Prism was upgraded to V3 and renamed Singularity V3. The model ID
+remains `minimax-h3-prism-int8_r2v`. This is an optional reference-to-video
 model for mature themes. It takes the same references, keyframes and catalog
 LoRAs as the other r2v ids. Its optional `minimax-h3-prism-int8_r2v_2stage`
 id delivers twice the canvas, with the same size choices as the other MiniMax
