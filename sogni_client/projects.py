@@ -1799,15 +1799,15 @@ def _validate_seedance_flash_size(params: dict[str, Any]) -> None:
         if width and height and float(width) * float(height) >= (1280 * 720 + 1920 * 1080) / 2:
             raise _api_error("Seedance 2.5 Flash supports 480p and 720p.")
         return
-    # Seedance 2.6 has no 480p tier; 2.6 Flash also has no 4K. The bands are
-    # by area, at the same midpoints the server uses.
+    # Seedance 2.6 has no 480p tier; 2.6 Flash renders 480p, 720p and 1080p
+    # but no 4K. The bands are by area, at the same midpoints the server uses.
     if not is_seedance26_model(model_id) or not (width and height):
         return
     pixels = float(width) * float(height)
     is_sub_720p = pixels < (854 * 480 + 1280 * 720) / 2
     if model_id in {"seedance-2-6-flash", "seedance-2-6-flash-uncensored"}:
-        if is_sub_720p or pixels >= (1920 * 1080 + 3840 * 2160) / 2:
-            raise _api_error("Seedance 2.6 Flash supports 720p and 1080p.")
+        if pixels >= (1920 * 1080 + 3840 * 2160) / 2:
+            raise _api_error("Seedance 2.6 Flash supports 480p, 720p, and 1080p.")
     elif is_sub_720p:
         raise _api_error("Seedance 2.6 supports 720p, 1080p, and 4K.")
 

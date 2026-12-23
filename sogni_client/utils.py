@@ -240,10 +240,10 @@ def is_seedance26_model(model_id: str) -> bool:
     """Seedance 2.6, 2.6 Uncensored, 2.6 Flash, or 2.6 Flash Uncensored.
 
     They share Seedance 2.5's 4-30 s range, task types, MOV output and
-    last-frame export, but not its 480p tier or draft mode: Seedance 2.6 and
-    2.6 Uncensored render 720p, 1080p, and 4K; the Flash pair renders 720p and
-    1080p. Each Uncensored id keeps its own id (never rewritten to its
-    moderated sibling). Mirrors the TypeScript ``isSeedance26Model``.
+    last-frame export, but not its draft mode: Seedance 2.6 and 2.6 Uncensored
+    render 720p, 1080p, and 4K (no 480p); the Flash pair renders 480p, 720p,
+    and 1080p (no 4K). Each Uncensored id keeps its own id (never rewritten to
+    its moderated sibling). Mirrors the TypeScript ``isSeedance26Model``.
     """
 
     return model_id in {

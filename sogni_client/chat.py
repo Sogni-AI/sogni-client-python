@@ -1407,7 +1407,7 @@ class ChatToolsApi:
                     project_params.setdefault("width", 1920)
                     project_params.setdefault("height", 1080)
                 elif is_seedance26_model(model_id):
-                    # Seedance 2.6 has no 480p tier; default to 720p like the JS SDK.
+                    # Seedance 2.6 models default to 720p like the JS SDK (only Flash has 480p).
                     project_params.setdefault("width", 1280)
                     project_params.setdefault("height", 720)
                 else:
