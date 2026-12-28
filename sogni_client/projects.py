@@ -7172,7 +7172,47 @@ class ProjectsApi(EventEmitter):
         monthly = response.get("monthlyFairUse")
         if isinstance(monthly, dict) and monthly.get("pct") is not None:
             cost["monthlyFairUsePct"] = monthly["pct"]
+        model_quote = response.get("quote", {}).get("model")
+        if (
+            isinstance(model_quote, dict)
+            and isinstance(model_quote.get("loraCount"), int)
+            and not isinstance(model_quote.get("loraCount"), bool)
+            and model_quote["loraCount"] > 0
+        ):
+            cost["loraCount"] = model_quote["loraCount"]
+            if model_quote.get("loraCostMultiplier") is not None:
+                cost["loraCostMultiplier"] = model_quote["loraCostMultiplier"]
+            if model_quote.get("loraSurchargePct") is not None:
+                cost["loraSurchargePct"] = model_quote["loraSurchargePct"]
         return cost
+
+    @staticmethod
+    def _resolve_estimate_lora_count(data: dict[str, Any]) -> int:
+        if "loraCount" in data and data["loraCount"] is not None:
+            raw_count = data["loraCount"]
+            if (
+                isinstance(raw_count, (int, float))
+                and not isinstance(raw_count, bool)
+                and math.isfinite(raw_count)
+            ):
+                normalized = math.floor(raw_count)
+                return normalized if normalized > 0 else 0
+            return 0
+        loras = data.get("loras")
+        if not isinstance(loras, (list, tuple)) or not loras:
+            return 0
+        strengths = data.get("loraStrengths")
+        strength_list = strengths if isinstance(strengths, (list, tuple)) else ()
+        count = 0
+        for idx, item in enumerate(loras):
+            if not isinstance(item, str) or not item.strip():
+                continue
+            if idx < len(strength_list):
+                strength = strength_list[idx]
+                if not isinstance(strength, bool) and strength == 0:
+                    continue
+            count += 1
+        return count
 
     async def plan_layers(
         self, params: MingLayerPlanRequest | None = None, **kwargs: Any
@@ -7314,6 +7354,9 @@ class ProjectsApi(EventEmitter):
             query["priorityMode"] = str(data["priorityMode"]).lower()
         if data.get("includeMonthlyFairUse") is True:
             query["includeMonthlyFairUse"] = "true"
+        active_lora_count = self._resolve_estimate_lora_count(data)
+        if active_lora_count > 0:
+            query["loraCount"] = str(active_lora_count)
         response = await self.client.socket.get(
             f"/api/v{version}/job/estimate/" + "/".join(quote(str(item), safe="") for item in path),
             query,
@@ -7399,6 +7442,7 @@ class ProjectsApi(EventEmitter):
                 sam3_query["sam3ObjectCount"] = len(sam3_video_prompt["objects"])
             if sam3_video_prompt.get("memory") is not None:
                 sam3_query["sam3Memory"] = sam3_video_prompt["memory"]
+        active_lora_count = self._resolve_estimate_lora_count(data)
         response = await self.client.socket.get(
             "/api/v1/job-video/estimate/" + "/".join(quote(str(item), safe="") for item in path),
             {
@@ -7437,6 +7481,7 @@ class ProjectsApi(EventEmitter):
                     and keyframe_count > 0
                     else None
                 ),
+                **({"loraCount": active_lora_count} if active_lora_count > 0 else {}),
                 **sam3_query,
                 # Unpinned, the job renders on the connection's network, so
                 # quote that one.
