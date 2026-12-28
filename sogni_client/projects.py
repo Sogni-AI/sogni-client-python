@@ -7481,7 +7481,7 @@ class ProjectsApi(EventEmitter):
                     and keyframe_count > 0
                     else None
                 ),
-                "loraCount": active_lora_count if active_lora_count > 0 else None,
+                **({"loraCount": active_lora_count} if active_lora_count > 0 else {}),
                 **sam3_query,
                 # Unpinned, the job renders on the connection's network, so
                 # quote that one.
