@@ -4583,13 +4583,23 @@ async def test_minimax_h3_prism_extend_uploads_unnumbered_video_alongside_contex
         reference_audio=MP3,
         reference_audios=[wav],
     )
-    assert _upload_types(client) == [
-        "contextImage1",
-        "contextImage2",
-        "referenceAudio1",
-        "referenceAudio2",
-        "referenceVideo",
+    assert [
+        (call["path"], call["params"]["type"], call["params"].get("id"))
+        for call in client.rest.calls
+        if call["method"] == "GET"
+    ] == [
+        ("/v1/image/uploadUrl", "contextImage1", None),
+        ("/v1/image/uploadUrl", "contextImage2", None),
+        ("/v1/media/uploadUrl", "referenceAudio", "referenceAudio1"),
+        ("/v1/media/uploadUrl", "referenceAudio", "referenceAudio2"),
+        ("/v1/media/uploadUrl", "referenceVideo", None),
     ]
+    unnumbered_video_call = next(
+        call
+        for call in client.rest.calls
+        if call["method"] == "GET" and call["params"]["type"] == "referenceVideo"
+    )
+    assert "id" not in unnumbered_video_call["params"]
     assert _upload_bodies(client) == [PNG + b"1", PNG + b"2", MP3, wav, MP4]
     assert keyframe["hasReferenceVideo"] is True
     assert "hasReferenceVideo1" not in keyframe
@@ -4617,11 +4627,115 @@ async def test_minimax_h3_prism_extend_uploads_unnumbered_video_alongside_contex
         disable_nsfw_filter=True,
         reference_video=MP4,
     )
-    assert _upload_types(r2v_client) == ["referenceVideo1"]
+    assert [
+        (call["path"], call["params"]) for call in r2v_client.rest.calls if call["method"] == "GET"
+    ] == [
+        (
+            "/v1/media/uploadUrl",
+            {
+                "jobId": ANY,
+                "type": "referenceVideo",
+                "id": "referenceVideo1",
+                "contentType": "video/mp4",
+            },
+        )
+    ]
     assert r2v_keyframe["hasReferenceVideo1"] is True
     assert "hasReferenceVideo" not in r2v_keyframe
     assert r2v_keyframe["referenceVideo1ContentType"] == "video/mp4"
     assert "referenceVideoContentType" not in r2v_keyframe
+
+
+@pytest.mark.asyncio
+async def test_media_upload_url_maps_numbered_roles_and_preserves_unnumbered_roles() -> None:
+    client = FakeClient(
+        [
+            {"data": {"uploadUrl": f"https://upload.example/{name}"}}
+            for name in (
+                "video-unnumbered",
+                "audio-unnumbered",
+                "subtitle-unnumbered",
+                "video-1",
+                "video-2",
+                "video-10",
+                "audio-1",
+                "audio-10",
+            )
+        ]
+    )
+    api = ProjectsApi(client)
+
+    await api._upload_asset("job-1", "referenceVideo", MP4, media=True)
+    await api._upload_asset("job-1", "referenceAudio", MP3, media=True)
+    await api._upload_asset(
+        "job-1", "referenceSubtitle", b"1\n00:00:00,000 --> 00:00:01,000\nHi\n", media=True
+    )
+    await api._upload_asset("job-1", "referenceVideo1", MP4, media=True)
+    await api._upload_asset("job-1", "referenceVideo2", MP4, media=True)
+    await api._upload_asset("job-1", "referenceVideo10", MP4, media=True)
+    await api._upload_asset("job-1", "referenceAudio1", MP3, media=True)
+    await api._upload_asset("job-1", "referenceAudio10", MP3, media=True)
+
+    gets = [(call["path"], call["params"]) for call in client.rest.calls if call["method"] == "GET"]
+    assert gets == [
+        (
+            "/v1/media/uploadUrl",
+            {"jobId": "job-1", "type": "referenceVideo", "contentType": "video/mp4"},
+        ),
+        (
+            "/v1/media/uploadUrl",
+            {"jobId": "job-1", "type": "referenceAudio", "contentType": "audio/mpeg"},
+        ),
+        (
+            "/v1/media/uploadUrl",
+            {"jobId": "job-1", "type": "referenceSubtitle", "contentType": None},
+        ),
+        (
+            "/v1/media/uploadUrl",
+            {
+                "jobId": "job-1",
+                "type": "referenceVideo",
+                "id": "referenceVideo1",
+                "contentType": "video/mp4",
+            },
+        ),
+        (
+            "/v1/media/uploadUrl",
+            {
+                "jobId": "job-1",
+                "type": "referenceVideo",
+                "id": "referenceVideo2",
+                "contentType": "video/mp4",
+            },
+        ),
+        (
+            "/v1/media/uploadUrl",
+            {
+                "jobId": "job-1",
+                "type": "referenceVideo",
+                "id": "referenceVideo10",
+                "contentType": "video/mp4",
+            },
+        ),
+        (
+            "/v1/media/uploadUrl",
+            {
+                "jobId": "job-1",
+                "type": "referenceAudio",
+                "id": "referenceAudio1",
+                "contentType": "audio/mpeg",
+            },
+        ),
+        (
+            "/v1/media/uploadUrl",
+            {
+                "jobId": "job-1",
+                "type": "referenceAudio",
+                "id": "referenceAudio10",
+                "contentType": "audio/mpeg",
+            },
+        ),
+    ]
 
 
 async def test_minimax_h3_prism_extend_estimate_carries_video_input_without_double_counting() -> (
