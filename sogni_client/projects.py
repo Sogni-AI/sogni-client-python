@@ -921,12 +921,30 @@ def _media_uploaded_elsewhere(data: dict[str, Any]) -> str | None:
     return None
 
 
+_NUMBERED_MEDIA_UPLOAD_SLOT = re.compile(r"(referenceAudio|referenceVideo)([1-9][0-9]*)")
+
+
+def _media_upload_slot(role: str) -> tuple[str, str | None]:
+    """Split a numbered media role into ``sogni-api``'s ``(type, id)`` pair.
+
+    ``/v1/media/uploadUrl`` and ``/v1/assets/:id/bind`` only accept the base
+    artist media types (``referenceAudio``, ``referenceVideo``) and carry a
+    numbered slot like ``referenceVideo2`` or ``referenceAudio1`` in ``id``.
+    Unnumbered roles keep ``id=None`` so existing callers' wire shape is
+    unchanged.
+    """
+    slot = _NUMBERED_MEDIA_UPLOAD_SLOT.fullmatch(role)
+    if slot:
+        return slot.group(1), role
+    return role, None
+
+
 def _saved_upload_binding(project_id: str, role: str) -> dict[str, Any]:
     """Project input slot for a saved upload, in sogni-client's wire shape."""
-    slot = re.fullmatch(r"(referenceAudio|referenceVideo)([1-3])", role)
-    if slot:
-        return {"projectId": project_id, "type": slot.group(1), "id": role}
-    return {"projectId": project_id, "type": role}
+    upload_type, upload_id = _media_upload_slot(role)
+    if upload_id is not None:
+        return {"projectId": project_id, "type": upload_type, "id": upload_id}
+    return {"projectId": project_id, "type": upload_type}
 
 
 # The label each image slot's refusal names, as in sogni-client's upload helpers.
@@ -5629,9 +5647,15 @@ class ProjectsApi(EventEmitter):
             if bound:
                 return content_type
         if media:
-            url = await self.media_upload_url(
-                {"jobId": job_id, "type": role, "contentType": content_type}
-            )
+            upload_type, upload_id = _media_upload_slot(role)
+            media_params: dict[str, Any] = {
+                "jobId": job_id,
+                "type": upload_type,
+                "contentType": content_type,
+            }
+            if upload_id is not None:
+                media_params["id"] = upload_id
+            url = await self.media_upload_url(media_params)
         else:
             url = await self.upload_url(
                 {

@@ -389,9 +389,28 @@ def test_media_slots_bind_in_the_typescript_client_wire_shape() -> None:
         "type": "referenceAudio",
         "id": "referenceAudio2",
     }
+    assert _saved_upload_binding("p", "referenceAudio10") == {
+        "projectId": "p",
+        "type": "referenceAudio",
+        "id": "referenceAudio10",
+    }
+    assert _saved_upload_binding("p", "referenceVideo2") == {
+        "projectId": "p",
+        "type": "referenceVideo",
+        "id": "referenceVideo2",
+    }
+    assert _saved_upload_binding("p", "referenceVideo10") == {
+        "projectId": "p",
+        "type": "referenceVideo",
+        "id": "referenceVideo10",
+    }
     assert _saved_upload_binding("p", "referenceVideo") == {
         "projectId": "p",
         "type": "referenceVideo",
+    }
+    assert _saved_upload_binding("p", "referenceSubtitle") == {
+        "projectId": "p",
+        "type": "referenceSubtitle",
     }
     assert _saved_upload_binding("p", "contextImage3") == {
         "projectId": "p",

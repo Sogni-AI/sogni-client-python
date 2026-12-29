@@ -249,6 +249,63 @@ async def test_project_create_uploads_numbered_roles(moving, snake_case):
 
 
 @pytest.mark.asyncio
+async def test_project_create_sends_base_type_and_slot_id_to_media_upload_url():
+    mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 16
+    client = FakeClient(
+        [
+            {"data": {"uploadUrl": "https://upload.example/ref-video"}},
+            {"data": {"uploadUrl": "https://upload.example/ref-mask-video"}},
+            {"data": {"uploadUrl": "https://upload.example/control-video"}},
+        ]
+    )
+    api = ProjectsApi(client)
+    api.get_model_options = AsyncMock(return_value=OPTIONS)
+    project = await api.create(
+        {
+            **PARAMS,
+            "referenceVideo": mp4,
+            "referenceMaskVideo": mp4 + b"mask",
+            "controlVideo": mp4 + b"ctrl",
+            "controlNet": {"name": "depth"},
+        }
+    )
+    try:
+        gets = [
+            (call["path"], call["params"]) for call in client.rest.calls if call["method"] == "GET"
+        ]
+        assert gets == [
+            (
+                "/v1/media/uploadUrl",
+                {
+                    "jobId": project.id,
+                    "type": "referenceVideo",
+                    "contentType": "video/mp4",
+                },
+            ),
+            (
+                "/v1/media/uploadUrl",
+                {
+                    "jobId": project.id,
+                    "type": "referenceVideo",
+                    "id": "referenceVideo2",
+                    "contentType": "video/mp4",
+                },
+            ),
+            (
+                "/v1/media/uploadUrl",
+                {
+                    "jobId": project.id,
+                    "type": "referenceVideo",
+                    "id": "referenceVideo3",
+                    "contentType": "video/mp4",
+                },
+            ),
+        ]
+    finally:
+        project._dispose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("inpaint", [False, True])
 async def test_ltx_project_create_uploads_only_what_it_did_before(inpaint):
     api = ProjectsApi(FakeClient())
