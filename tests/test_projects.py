@@ -4533,6 +4533,38 @@ def test_minimax_h3_prism_extend_wire_shape_and_validation() -> None:
                 referenceVideoCompression="vpack",
             )
 
+        with pytest.raises(
+            ApiError,
+            match="alignReferenceVideoAudio requires an uploaded MiniMax H3 r2v reference video",
+        ):
+            _h3_prism_extend_frame(
+                model_id,
+                referenceVideo=MP4,
+                extendOutput="extended",
+                alignReferenceVideoAudio=True,
+            )
+        assert "alignReferenceVideoAudio" not in _h3_prism_extend_frame(
+            model_id,
+            referenceVideo=MP4,
+            extendOutput="extended",
+            alignReferenceVideoAudio=False,
+        )
+        with pytest.raises(ApiError, match="alignReferenceVideoAudio must be a boolean"):
+            _h3_prism_extend_frame(
+                model_id,
+                referenceVideo=MP4,
+                alignReferenceVideoAudio="yes",
+            )
+        with pytest.raises(
+            ApiError,
+            match="alignReferenceVideoAudio requires an uploaded MiniMax H3 r2v reference video",
+        ):
+            _h3_prism_extend_frame(
+                model_id,
+                referenceImage=PNG,
+                alignReferenceVideoAudio=True,
+            )
+
         # Non-extend Prism R2V (extendOutput omitted) stays 100% unchanged.
         r2v_plain = _h3_prism_extend_frame(
             model_id,
@@ -4541,6 +4573,7 @@ def test_minimax_h3_prism_extend_wire_shape_and_validation() -> None:
             contextImages=[PNG],
             referenceVideos=[MP4],
             referenceVideoDurations=[5, 4],
+            alignReferenceVideoAudio=True,
             keyframes=[{"image": PNG, "frameIndex": 72}],
             **(
                 {"referenceVideoCompression": "vpack"}
@@ -4549,6 +4582,7 @@ def test_minimax_h3_prism_extend_wire_shape_and_validation() -> None:
             ),
         )
         assert "hasReferenceVideo" not in r2v_plain
+        assert r2v_plain["alignReferenceVideoAudio"] is True
         assert r2v_plain["hasReferenceVideo1"] is True
         assert r2v_plain["hasReferenceVideo2"] is True
         assert r2v_plain["referenceVideo1DurationSeconds"] == 5

@@ -2095,6 +2095,17 @@ def _validate_video_assets(params: dict[str, Any]) -> None:
         if value is not None and not is_minimax_h3_reference_model(model_id):
             raise _api_error(f"{field} is supported only by MiniMax H3 r2v models.")
     _validate_video_keyframes(params)
+    align_audio = params.get("alignReferenceVideoAudio")
+    if align_audio is not None and not isinstance(align_audio, bool):
+        raise _api_error("alignReferenceVideoAudio must be a boolean.")
+    if align_audio and (
+        not is_minimax_h3_reference_model(model_id)
+        or _is_minimax_h3_prism_extend_request(params)
+        or not _media_slots(params.get("referenceVideo"), params.get("referenceVideos"))
+    ):
+        raise _api_error(
+            "alignReferenceVideoAudio requires an uploaded MiniMax H3 r2v reference video."
+        )
     if params.get("referenceVideoDurations") is not None and not is_minimax_h3_reference_model(
         model_id
     ):
@@ -3214,6 +3225,8 @@ def create_job_request_message(
             if prism_extend:
                 keyframe["hasReferenceVideo"] = True
             else:
+                if params.get("alignReferenceVideoAudio") is True:
+                    keyframe["alignReferenceVideoAudio"] = True
                 for slot, _value in _media_slots(
                     params.get("referenceVideo"), params.get("referenceVideos")
                 ):
