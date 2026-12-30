@@ -102,6 +102,7 @@ from .utils import (
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
     is_minimax_h3_reference_model,
+    is_minimax_h3_singularity_v3_model,
     is_minimax_h3_turbo_model,
     is_model_artifact_model,
     is_moss_image_model,
@@ -1376,18 +1377,29 @@ def _describe_keyframe_value(value: Any) -> str:
 
 
 def _is_minimax_h3_prism_extend_request(params: dict[str, Any]) -> bool:
-    """True when a MiniMax H3 Prism request opts into video extension.
+    """True when a MiniMax H3 Prism or Singularity V3 request opts into video extension.
 
     Requires ``referenceVideo`` alongside an explicit ``extendOutput`` so
-    existing Prism R2V callers passing bare ``referenceVideo`` keep the
-    numbered ``referenceVideo1`` slot unchanged. Mirrors the TypeScript
+    existing Prism and Singularity V3 R2V callers passing bare ``referenceVideo``
+    keep the numbered ``referenceVideo1`` slot unchanged. Mirrors the TypeScript
     ``isMinimaxH3PrismExtendRequest``.
     """
 
     return (
-        is_minimax_h3_prism_model(params["modelId"])
+        (
+            is_minimax_h3_prism_model(params["modelId"])
+            or is_minimax_h3_singularity_v3_model(params["modelId"])
+        )
         and bool(params.get("referenceVideo"))
         and params.get("extendOutput") is not None
+    )
+
+
+def _minimax_h3_extend_model_label(model_id: str) -> str:
+    return (
+        "MiniMax H3 Singularity V3"
+        if is_minimax_h3_singularity_v3_model(model_id)
+        else "MiniMax H3 Prism"
     )
 
 
@@ -1420,7 +1432,9 @@ def _validate_video_keyframes(params: dict[str, Any]) -> None:
     if keyframes is None or (isinstance(keyframes, list) and not keyframes):
         return
     if _is_minimax_h3_prism_extend_request(params):
-        raise _api_error("MiniMax H3 Prism video extension does not support keyframes.")
+        raise _api_error(
+            f"{_minimax_h3_extend_model_label(params['modelId'])} video extension does not support keyframes."
+        )
     if not is_minimax_h3_keyframe_model(params["modelId"]):
         raise _api_error(
             "keyframes is supported only by the MiniMax H3 image-to-video, first/last-frame, "
@@ -1519,21 +1533,31 @@ def _validate_h3_params(params: dict[str, Any]) -> None:
     if params.get("fps") is not None and params["fps"] != 24:
         raise _api_error("MiniMax H3 fps is fixed at 24. Omit fps or set it to 24.")
     # FastH3 Reference ends in ``_turbo`` but is distilled to 8 steps, so it is
-    # neither a 4-step Turbo id nor a Balanced one. Prism's recipe is 8 steps too.
+    # neither a 4-step Turbo id nor a Balanced one. Prism and Singularity V3
+    # recipes are 8 steps too.
     is_fasth3_reference = is_minimax_h3_fasth3_reference_model(params["modelId"])
     is_prism = is_minimax_h3_prism_model(params["modelId"])
+    is_singularity_v3 = is_minimax_h3_singularity_v3_model(params["modelId"])
     is_turbo = is_minimax_h3_turbo_model(params["modelId"])
     is_balanced = is_minimax_h3_balanced_model(params["modelId"])
     if is_minimax_h3_control_model(params["modelId"]):
         expected_steps = 40
     else:
         expected_steps = (
-            8 if is_fasth3_reference or is_prism else 4 if is_turbo else 8 if is_balanced else 20
+            8
+            if is_fasth3_reference or is_prism or is_singularity_v3
+            else 4
+            if is_turbo
+            else 8
+            if is_balanced
+            else 20
         )
     if params.get("steps") is not None and params["steps"] != expected_steps:
         suffix = (
             " FastH3 Reference"
             if is_fasth3_reference
+            else " Singularity V3"
+            if is_singularity_v3
             else " Prism"
             if is_prism
             else " Turbo"
@@ -1725,19 +1749,20 @@ def _validate_h3_references(params: dict[str, Any]) -> None:
                 f"MiniMax H3 r2v does not accept {field}; pass files through the Sogni asset upload fields instead."
             )
     if _is_minimax_h3_prism_extend_request(params):
+        model_label = _minimax_h3_extend_model_label(params["modelId"])
         if params.get("referenceImage"):
             raise _api_error(
-                "MiniMax H3 Prism video extension does not support referenceImage; pass reference images via contextImages instead."
+                f"{model_label} video extension does not support referenceImage; pass reference images via contextImages instead."
             )
         if params.get("referenceImageEnd"):
-            raise _api_error("MiniMax H3 Prism video extension does not support referenceImageEnd.")
+            raise _api_error(f"{model_label} video extension does not support referenceImageEnd.")
         if params.get("referenceVideos"):
             raise _api_error(
-                "MiniMax H3 Prism video extension does not support numbered referenceVideos alongside the extension source video."
+                f"{model_label} video extension does not support numbered referenceVideos alongside the extension source video."
             )
         if params.get("referenceVideoDurations") is not None:
             raise _api_error(
-                "MiniMax H3 Prism video extension does not support referenceVideoDurations."
+                f"{model_label} video extension does not support referenceVideoDurations."
             )
         for keyframe_field in ("keyframes", "keyframeImages", "keyframeFrameIndices"):
             value = params.get(keyframe_field)
@@ -1747,7 +1772,7 @@ def _validate_h3_references(params: dict[str, Any]) -> None:
                 else value is not None and value is not False
             )
             if has_keyframe_input:
-                raise _api_error("MiniMax H3 Prism video extension does not support keyframes.")
+                raise _api_error(f"{model_label} video extension does not support keyframes.")
         images = len(params.get("contextImages") or [])
         audios = len(_media_slots(params.get("referenceAudio"), params.get("referenceAudios")))
         if images > _MINIMAX_H3_MAX_REFERENCE_IMAGES:
@@ -7447,7 +7472,9 @@ class ProjectsApi(EventEmitter):
             path.extend([data["steps"], count])
         elif count != 1:
             path.extend([0, count])
-        is_prism_estimate = is_minimax_h3_prism_model(data["model"])
+        is_prism_estimate = is_minimax_h3_prism_model(
+            data["model"]
+        ) or is_minimax_h3_singularity_v3_model(data["model"])
         has_video = (
             bool(data.get("hasVideoInput"))
             or (

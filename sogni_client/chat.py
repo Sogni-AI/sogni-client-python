@@ -43,6 +43,7 @@ from .utils import (
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
     is_minimax_h3_reference_model,
+    is_minimax_h3_singularity_v3_model,
     is_seedance26_model,
     is_seedream_model,
     is_wan3_model,
@@ -900,6 +901,8 @@ class ChatToolsApi:
         "minimax-h3-r2v-balanced": "minimax-h3-ref2va-fp8_r2v_balanced",
         "minimax-h3-r2v-prism": "minimax-h3-prism-int8_r2v",
         "minimax-h3-r2v-prism-2stage": "minimax-h3-prism-int8_r2v_2stage",
+        "minimax-h3-r2v-singularity-v3": "minimax-h3-singularity-v3-int8_r2v",
+        "minimax-h3-r2v-singularity-v3-2stage": "minimax-h3-singularity-v3-int8_r2v_2stage",
         "minimax-h3-r2v-2stage": "minimax-h3-ref2va-fp8_r2v_2stage",
         "minimax-h3-r2v-balanced-2stage": "minimax-h3-ref2va-fp8_r2v_balanced_2stage",
         "minimax-h3-fasth3-r2v-turbo": "minimax-h3-fastvideo-omni-int8_r2v_turbo",
@@ -967,6 +970,8 @@ class ChatToolsApi:
         "minimax-h3-r2v-balanced": "minimax-h3-ref2va-fp8_r2v_balanced",
         "minimax-h3-r2v-prism": "minimax-h3-prism-int8_r2v",
         "minimax-h3-r2v-prism-2stage": "minimax-h3-prism-int8_r2v_2stage",
+        "minimax-h3-r2v-singularity-v3": "minimax-h3-singularity-v3-int8_r2v",
+        "minimax-h3-r2v-singularity-v3-2stage": "minimax-h3-singularity-v3-int8_r2v_2stage",
         "minimax-h3-r2v-2stage": "minimax-h3-ref2va-fp8_r2v_2stage",
         "minimax-h3-r2v-balanced-2stage": "minimax-h3-ref2va-fp8_r2v_balanced_2stage",
         "minimax-h3-fasth3-r2v-turbo": "minimax-h3-fastvideo-omni-int8_r2v_turbo",
@@ -1251,10 +1256,19 @@ class ChatToolsApi:
                 if name in {"generate_video", "sound_to_video", "video_to_video"}
                 else "image"
             )
-            prism = (
+            is_prism = (
                 name == "generate_video"
                 and isinstance(requested, str)
-                and (is_minimax_h3_prism_model(requested))
+                and is_minimax_h3_prism_model(requested)
+            )
+            is_singularity_v3 = (
+                name == "generate_video"
+                and isinstance(requested, str)
+                and is_minimax_h3_singularity_v3_model(requested)
+            )
+            mature_h3 = is_prism or is_singularity_v3
+            mature_h3_label = (
+                "MiniMax H3 Singularity V3" if is_singularity_v3 else "MiniMax H3 Prism"
             )
             candidates = [model for model in models if model.get("media", "image") == media]
             if media == "image" and any(
@@ -1287,13 +1301,13 @@ class ChatToolsApi:
                         "No compatible audio models currently available on the network"
                     )
             available = {model.get("id") for model in candidates}
-            if prism and options.get("safeContentFilter") is not False:
+            if mature_h3 and options.get("safeContentFilter") is not False:
                 return self._error(
-                    tool_call, "MiniMax H3 Prism requires the Sensitive Content Filter off."
+                    tool_call, f"{mature_h3_label} requires the Sensitive Content Filter off."
                 )
-            if prism and requested not in available:
+            if mature_h3 and requested not in available:
                 return self._error(
-                    tool_call, "The requested MiniMax H3 Prism model is unavailable."
+                    tool_call, f"The requested {mature_h3_label} model is unavailable."
                 )
             if requested and requested in available:
                 model_id = requested
@@ -1313,6 +1327,7 @@ class ChatToolsApi:
                         for model in candidates
                         if not is_seedream_model(model.get("id"))
                         and not is_minimax_h3_prism_model(model.get("id"))
+                        and not is_minimax_h3_singularity_v3_model(model.get("id"))
                         and model.get("id")
                         not in {MING_IMAGE_DESIGN_MODEL_ID, MOSS_IMAGE_STEPPE_2X_MODEL_ID}
                     ),
@@ -1413,7 +1428,7 @@ class ChatToolsApi:
                 else:
                     project_params.setdefault("width", 768)
                     project_params.setdefault("height", 512)
-            if prism:
+            if mature_h3:
                 project_params["disableNSFWFilter"] = True
                 for field in (
                     "referenceImage",

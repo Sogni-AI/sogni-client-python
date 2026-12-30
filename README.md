@@ -511,10 +511,10 @@ project = await sogni.projects.create(
 Available in version 5.58.0 and later.
 
 Every H3 workflow except text-to-video and MiniMax H3 Control accepts `keyframes`,
-24 ids in all
+27 ids in all
 (`is_minimax_h3_keyframe_model()`): image-to-video and first/last-frame on every
 tier (Standard, Balanced, LightX2V Turbo, FastH3 Turbo and FastH3 Two-Stage), the
-six FastH3 Sound to Video ids (ia2v, flfa2v, a2v, one- and two-stage) and the eight
+six FastH3 Sound to Video ids (ia2v, flfa2v, a2v, one- and two-stage) and the 11
 r2v ids. A request takes up to `MINIMAX_H3_MAX_KEYFRAMES` (8) still images
 pinned at chosen frames between the first and last frame, alongside the
 workflow's own uploads. Each entry is
@@ -606,35 +606,49 @@ project = await sogni.projects.create(
 )
 ```
 
-## MiniMax H3 Singularity V3
+## MiniMax H3 Singularity V3 and Prism
 
-MiniMax H3 Prism was upgraded to V3 and renamed Singularity V3. The model ID
-remains `minimax-h3-prism-int8_r2v`. This is an optional reference-to-video
-model for mature themes. It takes the same references, keyframes and catalog
-LoRAs as the other r2v ids. Its optional `minimax-h3-prism-int8_r2v_2stage`
-id delivers twice the canvas, with the same size choices as the other MiniMax
-two-stage models. Omit `steps`. It is subject to server authorization and
-needs the Sensitive Content Filter off (`disableNSFWFilter=True`).
+Sogni offers two optional reference-to-video models for mature themes:
 
-For local `chat.tools.execute` calls, use `videoModel="minimax-h3-r2v-prism"`
-or `"minimax-h3-r2v-prism-2stage"`. Pass `safe_content_filter=False` and an
-uploaded visual input such as `reference_image="reference.png"` as execution
-options. For two-stage output, pass the half-size canvas in the tool arguments
-(`width=960, height=544` for 1920×1088 or `1344, 768` for 2688×1536).
+- **MiniMax H3 Singularity V3** (default filter-off option in Sogni apps; explicit opt-in via SDK):
+  `minimax-h3-singularity-v3-int8_r2v` and its two-stage ID
+  `minimax-h3-singularity-v3-int8_r2v_2stage`.
+- **MiniMax H3 Prism** (Prism V2): `minimax-h3-prism-int8_r2v` and its
+  two-stage ID `minimax-h3-prism-int8_r2v_2stage`.
+
+Both take the same references, keyframes, and catalog LoRAs as the other r2v
+IDs, with two-stage IDs delivering twice the canvas using the same size choices
+as the other MiniMax two-stage models. Omit `steps` (fixed at 8). Both are
+subject to server authorization and require the Sensitive Content Filter off
+(`disableNSFWFilter=True`).
+
+For local `chat.tools.execute` calls, use
+`videoModel="minimax-h3-r2v-singularity-v3"` or
+`"minimax-h3-r2v-singularity-v3-2stage"` for Singularity V3, or
+`videoModel="minimax-h3-r2v-prism"` or `"minimax-h3-r2v-prism-2stage"` for
+Prism. Pass `safe_content_filter=False` and an uploaded visual input such as
+`reference_image="reference.png"` as execution options. For two-stage output,
+pass the half-size canvas in the tool arguments (`width=960, height=544` for
+1920×1088 or `1344, 768` for 2688×1536).
 
 ## MiniMax H3 video extension
 
-Four H3 text-to-video ids accept an optional `reference_video`, the source video
-to extend (`is_minimax_h3_extend_model()` in `sogni_client.utils`): Standard
-`minimax-h3-fl2va-fp8_t2v`, Balanced `minimax-h3-fl2va-fp8_t2v_balanced`, FastH3
-`minimax-h3-fastvideo-int8_t2v_turbo` and FastH3 Two-Stage
-`minimax-h3-fastvideo-int8_t2v_turbo_2stage`. The worker continues the source
+Eight H3 ids accept an optional `reference_video`, the source video
+to extend (`is_minimax_h3_extend_model()` in `sogni_client.utils`): four
+text-to-video ids — Standard `minimax-h3-fl2va-fp8_t2v`, Balanced
+`minimax-h3-fl2va-fp8_t2v_balanced`, FastH3
+`minimax-h3-fastvideo-int8_t2v_turbo`, and FastH3 Two-Stage
+`minimax-h3-fastvideo-int8_t2v_turbo_2stage` — plus the four mature reference-to-video
+ids — MiniMax H3 Singularity V3 (`minimax-h3-singularity-v3-int8_r2v` and
+`minimax-h3-singularity-v3-int8_r2v_2stage`) and MiniMax H3 Prism
+(`minimax-h3-prism-int8_r2v` and `minimax-h3-prism-int8_r2v_2stage`) when
+`extend_output` is set. The worker continues the source
 from its last 22 frames (0.92 s) and their audio, and the new footage
 starts on the frame after the source's last frame, `frames - 22` frames long.
 LightX2V Turbo
 (`minimax-h3-fl2va-fp8_t2v_turbo`) and every other model refuse a source. The
 source must be an upload; `reference_video_urls` is refused. Without a source the
-request is ordinary text-to-video.
+request is ordinary generation.
 
 `extend_output` chooses what the extension delivers: `"extended"`, the default,
 returns the source and the new footage as one video, its audio crossfaded at the

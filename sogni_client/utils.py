@@ -100,9 +100,11 @@ _MINIMAX_H3_VIDEO_MODEL_IDS = {
     "minimax-h3-ref2va-fp8_r2v_balanced_2stage",
     "minimax-h3-fastvideo-omni-int8_r2v_turbo",
     "minimax-h3-fastvideo-omni-int8_r2v_turbo_2stage",
-    # Prism: an optional reference-to-video model with optional two-stage output.
+    # Prism and Singularity V3: optional reference-to-video models with optional two-stage output.
     "minimax-h3-prism-int8_r2v",
     "minimax-h3-prism-int8_r2v_2stage",
+    "minimax-h3-singularity-v3-int8_r2v",
+    "minimax-h3-singularity-v3-int8_r2v_2stage",
 }
 _MINIMAX_H3_TURBO_PATTERN = re.compile(
     r"^minimax-h3-(?:fl2va-fp8_(?:t2v|i2v|flf2v)_turbo"
@@ -336,7 +338,7 @@ def is_minimax_h3_audio_guide_model(model_id: str) -> bool:
 
 
 def is_minimax_h3_prism_model(model_id: str) -> bool:
-    """MiniMax H3 Prism (``minimax-h3-prism-int8_r2v``).
+    """MiniMax H3 Prism (``minimax-h3-prism-int8_r2v`` or ``..._2stage``).
 
     A reference-to-video model whose steps are fixed at 8. It is not a
     Balanced id: it carries no Larry v4 adapter. Server authorization applies,
@@ -345,6 +347,21 @@ def is_minimax_h3_prism_model(model_id: str) -> bool:
     """
 
     return model_id in {"minimax-h3-prism-int8_r2v", "minimax-h3-prism-int8_r2v_2stage"}
+
+
+def is_minimax_h3_singularity_v3_model(model_id: str) -> bool:
+    """MiniMax H3 Singularity V3 (``minimax-h3-singularity-v3-int8_r2v`` or ``..._2stage``).
+
+    A reference-to-video model whose steps are fixed at 8. It is not a
+    Balanced id: it carries no Larry v4 adapter. Server authorization applies,
+    and the Sensitive Content Filter must be off (``disableNSFWFilter=True``).
+    Mirrors the TypeScript ``isMinimaxH3SingularityV3Model``.
+    """
+
+    return model_id in {
+        "minimax-h3-singularity-v3-int8_r2v",
+        "minimax-h3-singularity-v3-int8_r2v_2stage",
+    }
 
 
 def is_minimax_h3_balanced_model(model_id: str) -> bool:
@@ -374,12 +391,13 @@ def is_minimax_h3_keyframe_model(model_id: str) -> bool:
 
     Keyframes are still images the worker pins (ComfyUI ``MiniMaxH3AddGuide``) at
     chosen frames between the first and last frame. Every MiniMax H3 workflow
-    except text-to-video accepts them, 24 ids in all: image-to-video (``i2v``)
-    and first/last-frame (``flf2v``) on every tier (Standard, Balanced, LightX2V
-    Turbo, FastH3 Turbo and FastH3 Two-Stage), the FastH3 Sound to Video audio
-    guide (``ia2v``, ``flfa2v``, ``a2v``, one- and two-stage) and Reference to
-    Video (``r2v``: Standard, Turbo, Balanced, FastH3 Reference, Prism and the
-    three two-stage ids). Mirrors the TypeScript ``isMinimaxH3KeyframeModel``.
+    except text-to-video and MiniMax H3 Control accepts them, 27 ids in all:
+    image-to-video (``i2v``) and first/last-frame (``flf2v``) on every tier
+    (Standard, Balanced, LightX2V Turbo, FastH3 Turbo and FastH3 Two-Stage), the
+    FastH3 Sound to Video audio guide (``ia2v``, ``flfa2v``, ``a2v``, one- and
+    two-stage) and Reference to Video (``r2v``: Standard, Turbo, Balanced,
+    FastH3 Reference, Prism, Singularity V3 and their two-stage ids). Mirrors
+    the TypeScript ``isMinimaxH3KeyframeModel``.
     """
 
     if not is_minimax_h3_model(model_id):
@@ -401,6 +419,8 @@ _MINIMAX_H3_EXTEND_MODEL_IDS = frozenset(
         "minimax-h3-fastvideo-int8_t2v_turbo_2stage",
         "minimax-h3-prism-int8_r2v",
         "minimax-h3-prism-int8_r2v_2stage",
+        "minimax-h3-singularity-v3-int8_r2v",
+        "minimax-h3-singularity-v3-int8_r2v_2stage",
     }
 )
 
@@ -408,16 +428,19 @@ _MINIMAX_H3_EXTEND_MODEL_IDS = frozenset(
 def is_minimax_h3_extend_model(model_id: str) -> bool:
     """A MiniMax H3 model that extends a video carried in ``referenceVideo``.
 
-    Standard, Balanced and FastH3 text-to-video, FastH3 two-stage, and Prism
-    (``minimax-h3-prism-int8_r2v`` and ``minimax-h3-prism-int8_r2v_2stage``).
+    Standard, Balanced and FastH3 text-to-video, FastH3 two-stage, Prism
+    (``minimax-h3-prism-int8_r2v`` and ``minimax-h3-prism-int8_r2v_2stage``),
+    and Singularity V3 (``minimax-h3-singularity-v3-int8_r2v`` and
+    ``minimax-h3-singularity-v3-int8_r2v_2stage``).
     The clip continues the source from its last 22 frames and their audio.
     LightX2V Turbo (``minimax-h3-fl2va-fp8_t2v_turbo``) does not: it lost the
     source a few frames after the join in testing.
 
-    On Prism, callers opt into extension by supplying ``extendOutput``
-    (``'extended'`` or ``'continuation'``) alongside ``referenceVideo``;
-    omitting ``extendOutput`` keeps ``referenceVideo`` on the numbered R2V
-    ``referenceVideo1`` slot so existing Prism R2V callers remain unchanged.
+    On Prism and Singularity V3, callers opt into extension by supplying
+    ``extendOutput`` (``'extended'`` or ``'continuation'``) alongside
+    ``referenceVideo``; omitting ``extendOutput`` keeps ``referenceVideo`` on
+    the numbered R2V ``referenceVideo1`` slot so existing Prism and
+    Singularity V3 R2V callers remain unchanged.
     Mirrors the TypeScript ``isMinimaxH3ExtendModel``.
     """
 

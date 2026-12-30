@@ -30,6 +30,7 @@ from sogni_client.utils import (
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
     is_minimax_h3_reference_model,
+    is_minimax_h3_singularity_v3_model,
     is_minimax_h3_turbo_model,
     is_video_model,
 )
@@ -2825,6 +2826,9 @@ def test_minimax_h3_step_counts_are_fixed_per_acceleration_tier() -> None:
         "minimax-h3-fastvideo-int8_t2v_turbo": (4, " Turbo"),
         "minimax-h3-ref2va-fp8_r2v_balanced": (8, " Balanced"),
         "minimax-h3-prism-int8_r2v": (8, " Prism"),
+        "minimax-h3-prism-int8_r2v_2stage": (8, " Prism"),
+        "minimax-h3-singularity-v3-int8_r2v": (8, " Singularity V3"),
+        "minimax-h3-singularity-v3-int8_r2v_2stage": (8, " Singularity V3"),
     }
     for model_id, (steps, label) in tiers.items():
         params: dict[str, Any] = {
@@ -2834,7 +2838,7 @@ def test_minimax_h3_step_counts_are_fixed_per_acceleration_tier() -> None:
             "numberOfMedia": 1,
             "steps": steps,
         }
-        if model_id.endswith(("_r2v_balanced", "_r2v")):
+        if model_id.endswith(("_r2v_balanced", "_r2v", "_r2v_2stage")):
             params["referenceImage"] = True
         # The matching step count is accepted.
         create_job_request_message("h3-steps", params, model_options("video"))
@@ -2904,8 +2908,11 @@ _MINIMAX_H3_TIERS = {
         # FastH3 Reference: 8 steps although its ids end in _turbo.
         "minimax-h3-fastvideo-omni-int8_r2v_turbo",
         "minimax-h3-fastvideo-omni-int8_r2v_turbo_2stage",
-        # Prism: its fixed 8-step recipe.
+        # Prism and Singularity V3: fixed 8-step recipes.
         "minimax-h3-prism-int8_r2v",
+        "minimax-h3-prism-int8_r2v_2stage",
+        "minimax-h3-singularity-v3-int8_r2v",
+        "minimax-h3-singularity-v3-int8_r2v_2stage",
     ),
     4: (
         "minimax-h3-fl2va-fp8_t2v_turbo",
@@ -3099,52 +3106,75 @@ def test_minimax_h3_fasth3_reference_ids_are_8_step_r2v_requests() -> None:
 
 
 def test_minimax_h3_prism_is_an_8_step_one_stage_r2v_request() -> None:
-    prism = "minimax-h3-prism-int8_r2v"
     balanced = "minimax-h3-ref2va-fp8_r2v_balanced"
-    assert is_video_model(prism)
-    assert is_minimax_h3_model(prism)
-    assert is_minimax_h3_reference_model(prism)
-    assert is_minimax_h3_prism_model(prism)
-    assert sogni_client.is_minimax_h3_keyframe_model(prism)
-    assert not is_minimax_h3_balanced_model(prism)
-    assert not is_minimax_h3_turbo_model(prism)
-    assert not is_minimax_h3_fasth3_reference_model(prism)
-    assert get_video_workflow_type(prism) == "r2v"
-    assert is_minimax_h3_model(f"{prism}_2stage")
-    assert is_minimax_h3_prism_model(f"{prism}_2stage")
-    assert not is_minimax_h3_prism_model(balanced)
-    for duration in (5, 6, 10, 15.08):
-        assert calculate_video_frames(prism, duration, 24) == calculate_video_frames(
-            balanced, duration, 24
-        )
-    for steps in (4, 20):
-        with pytest.raises(ApiError, match=r"^MiniMax H3 Prism steps are fixed at 8\.$"):
-            create_job_request_message(
-                "h3-prism-steps", _h3_params(prism, steps), model_options("video")
+    variants = (
+        (
+            "minimax-h3-prism-int8_r2v",
+            "MiniMax H3 Prism",
+            is_minimax_h3_prism_model,
+            is_minimax_h3_singularity_v3_model,
+        ),
+        (
+            "minimax-h3-singularity-v3-int8_r2v",
+            "MiniMax H3 Singularity V3",
+            is_minimax_h3_singularity_v3_model,
+            is_minimax_h3_prism_model,
+        ),
+    )
+    for model_id, label, is_variant, is_other_variant in variants:
+        assert is_video_model(model_id)
+        assert is_minimax_h3_model(model_id)
+        assert is_minimax_h3_reference_model(model_id)
+        assert is_variant(model_id)
+        assert not is_other_variant(model_id)
+        assert sogni_client.is_minimax_h3_keyframe_model(model_id)
+        assert not is_minimax_h3_balanced_model(model_id)
+        assert not is_minimax_h3_turbo_model(model_id)
+        assert not is_minimax_h3_fasth3_reference_model(model_id)
+        assert get_video_workflow_type(model_id) == "r2v"
+        assert is_minimax_h3_model(f"{model_id}_2stage")
+        assert is_variant(f"{model_id}_2stage")
+        assert not is_other_variant(f"{model_id}_2stage")
+        assert sogni_client.is_minimax_h3_keyframe_model(f"{model_id}_2stage")
+        assert not is_variant(balanced)
+        for duration in (5, 6, 10, 15.08):
+            assert calculate_video_frames(model_id, duration, 24) == calculate_video_frames(
+                balanced, duration, 24
             )
-    # Apart from its id and steps, the request is Balanced R2V's: references,
-    # keyframes and LoRAs travel the same way.
-    changes = {
-        "contextImages": [True, True],
-        "keyframes": [{"image": True, "frameIndex": 72}],
-        "loras": ["h3-realism-people-t2v-i2v-r2v"],
-        "loraStrengths": [0.8],
-        "disableNSFWFilter": True,
-    }
-    sent = create_job_request_message(
-        "h3-prism", _h3_params(prism, 8, **changes), model_options("video")
-    )["keyFrames"][0]
-    base = create_job_request_message(
-        "h3-prism", _h3_params(balanced, 8, **changes), model_options("video")
-    )["keyFrames"][0]
-    assert sent["modelID"] == prism
-    enlarged = create_job_request_message(
-        "h3-prism", _h3_params(f"{prism}_2stage", 8, **changes), model_options("video")
-    )["keyFrames"][0]
-    assert enlarged == {**sent, "modelID": f"{prism}_2stage"}
-    assert {**sent, "modelID": balanced} == base
-    assert sent["hasKeyframeImage1"] is True
-    assert sent["keyframeFrameIndices"] == [72]
+        for steps in (4, 20):
+            with pytest.raises(ApiError, match=rf"^{label} steps are fixed at 8\.$"):
+                create_job_request_message(
+                    "h3-prism-steps", _h3_params(model_id, steps), model_options("video")
+                )
+            with pytest.raises(ApiError, match=rf"^{label} steps are fixed at 8\.$"):
+                create_job_request_message(
+                    "h3-prism-steps",
+                    _h3_params(f"{model_id}_2stage", steps),
+                    model_options("video"),
+                )
+        # Apart from its id and steps, the request is Balanced R2V's: references,
+        # keyframes and LoRAs travel the same way.
+        changes = {
+            "contextImages": [True, True],
+            "keyframes": [{"image": True, "frameIndex": 72}],
+            "loras": ["h3-realism-people-t2v-i2v-r2v"],
+            "loraStrengths": [0.8],
+            "disableNSFWFilter": True,
+        }
+        sent = create_job_request_message(
+            "h3-prism", _h3_params(model_id, 8, **changes), model_options("video")
+        )["keyFrames"][0]
+        base = create_job_request_message(
+            "h3-prism", _h3_params(balanced, 8, **changes), model_options("video")
+        )["keyFrames"][0]
+        assert sent["modelID"] == model_id
+        enlarged = create_job_request_message(
+            "h3-prism", _h3_params(f"{model_id}_2stage", 8, **changes), model_options("video")
+        )["keyFrames"][0]
+        assert enlarged == {**sent, "modelID": f"{model_id}_2stage"}
+        assert {**sent, "modelID": balanced} == base
+        assert sent["hasKeyframeImage1"] is True
+        assert sent["keyframeFrameIndices"] == [72]
 
 
 def test_minimax_h3_retired_720p_two_stage_ids_are_not_h3_ids() -> None:
@@ -3180,7 +3210,7 @@ def test_minimax_h3_requests_refuse_the_retired_output_scale() -> None:
                     )
                 assert raised.value.status == 400
             covered += 1
-    assert covered == 23
+    assert covered == 26
 
     # The retired field is refused on every video model, not only on MiniMax H3.
     with pytest.raises(ApiError, match=_RETIRED_OUTPUT_SCALE):
@@ -3413,8 +3443,11 @@ _MINIMAX_H3_KEYFRAME_IDS = (
     "minimax-h3-ref2va-fp8_r2v_balanced_2stage",
     "minimax-h3-fastvideo-omni-int8_r2v_turbo",
     "minimax-h3-fastvideo-omni-int8_r2v_turbo_2stage",
-    # Prism scenes often depend on a pinned still, so it must keep keyframes.
+    # Prism and Singularity V3 scenes often depend on a pinned still, so they keep keyframes.
     "minimax-h3-prism-int8_r2v",
+    "minimax-h3-prism-int8_r2v_2stage",
+    "minimax-h3-singularity-v3-int8_r2v",
+    "minimax-h3-singularity-v3-int8_r2v_2stage",
 )
 # Every H3 id without keyframe support: text-to-video.
 _MINIMAX_H3_NON_KEYFRAME_IDS = (
@@ -3468,7 +3501,11 @@ def _keyframes_wrong_model(model_id: str) -> str:
 
 
 def _keyframe_steps(model_id: str) -> int:
-    if is_minimax_h3_fasth3_reference_model(model_id) or is_minimax_h3_prism_model(model_id):
+    if (
+        is_minimax_h3_fasth3_reference_model(model_id)
+        or is_minimax_h3_prism_model(model_id)
+        or is_minimax_h3_singularity_v3_model(model_id)
+    ):
         return 8
     if is_minimax_h3_turbo_model(model_id):
         return 4
@@ -3538,9 +3575,9 @@ def _frame_index_error(
 def test_minimax_h3_keyframe_models_are_every_workflow_except_t2v() -> None:
     assert sogni_client.MINIMAX_H3_MAX_KEYFRAMES == 8
     assert sogni_client.isMinimaxH3KeyframeModel is sogni_client.is_minimax_h3_keyframe_model
-    assert len(_MINIMAX_H3_KEYFRAME_IDS) == 24
+    assert len(_MINIMAX_H3_KEYFRAME_IDS) == 27
     every_id = (*_MINIMAX_H3_KEYFRAME_IDS, *_MINIMAX_H3_NON_KEYFRAME_IDS)
-    assert len(every_id) == 29
+    assert len(every_id) == 32
     assert all(is_minimax_h3_model(model_id) for model_id in every_id)
     assert (
         tuple(filter(sogni_client.is_minimax_h3_keyframe_model, every_id))
@@ -4390,7 +4427,15 @@ async def test_minimax_h3_extension_estimate_carries_the_video_input_flag() -> N
 _H3_PRISM_EXTEND_IDS = (
     "minimax-h3-prism-int8_r2v",
     "minimax-h3-prism-int8_r2v_2stage",
+    "minimax-h3-singularity-v3-int8_r2v",
+    "minimax-h3-singularity-v3-int8_r2v_2stage",
 )
+_H3_EXTEND_MODEL_LABELS = {
+    "minimax-h3-prism-int8_r2v": "MiniMax H3 Prism",
+    "minimax-h3-prism-int8_r2v_2stage": "MiniMax H3 Prism",
+    "minimax-h3-singularity-v3-int8_r2v": "MiniMax H3 Singularity V3",
+    "minimax-h3-singularity-v3-int8_r2v_2stage": "MiniMax H3 Singularity V3",
+}
 
 
 def _h3_prism_extend_frame(model_id: str, **changes: Any) -> dict[str, Any]:
@@ -4471,34 +4516,35 @@ def test_minimax_h3_prism_extend_wire_shape_and_validation() -> None:
             _h3_prism_extend_frame(model_id, referenceVideo=MP4, extendOutput="both")
         assert str(caught.value) == _H3_EXTEND_VALUES
 
+        model_label = _H3_EXTEND_MODEL_LABELS[model_id]
         for bad_params, pattern in (
             (
                 {"referenceImage": PNG},
-                "MiniMax H3 Prism video extension does not support referenceImage",
+                rf"^{model_label} video extension does not support referenceImage",
             ),
             (
                 {"referenceImageEnd": PNG},
-                "MiniMax H3 Prism video extension does not support referenceImageEnd",
+                rf"^{model_label} video extension does not support referenceImageEnd",
             ),
             (
                 {"referenceVideos": [MP4]},
-                "MiniMax H3 Prism video extension does not support numbered referenceVideos",
+                rf"^{model_label} video extension does not support numbered referenceVideos",
             ),
             (
                 {"referenceVideoDurations": [5]},
-                "MiniMax H3 Prism video extension does not support referenceVideoDurations",
+                rf"^{model_label} video extension does not support referenceVideoDurations",
             ),
             (
                 {"keyframes": [{"image": PNG, "frameIndex": 72}]},
-                "MiniMax H3 Prism video extension does not support keyframes",
+                rf"^{model_label} video extension does not support keyframes",
             ),
             (
                 {"keyframeImages": [PNG]},
-                "MiniMax H3 Prism video extension does not support keyframes",
+                rf"^{model_label} video extension does not support keyframes",
             ),
             (
                 {"keyframeFrameIndices": [72]},
-                "MiniMax H3 Prism video extension does not support keyframes",
+                rf"^{model_label} video extension does not support keyframes",
             ),
             (
                 {"contextImages": [PNG] * 10},
@@ -4565,7 +4611,11 @@ def test_minimax_h3_prism_extend_wire_shape_and_validation() -> None:
                 alignReferenceVideoAudio=True,
             )
 
-        # Non-extend Prism R2V (extendOutput omitted) stays 100% unchanged.
+        # Non-extend Prism/Singularity V3 R2V (extendOutput omitted) stays 100% unchanged.
+        is_one_stage = model_id in (
+            "minimax-h3-prism-int8_r2v",
+            "minimax-h3-singularity-v3-int8_r2v",
+        )
         r2v_plain = _h3_prism_extend_frame(
             model_id,
             referenceVideo=MP4,
@@ -4575,11 +4625,7 @@ def test_minimax_h3_prism_extend_wire_shape_and_validation() -> None:
             referenceVideoDurations=[5, 4],
             alignReferenceVideoAudio=True,
             keyframes=[{"image": PNG, "frameIndex": 72}],
-            **(
-                {"referenceVideoCompression": "vpack"}
-                if model_id == "minimax-h3-prism-int8_r2v"
-                else {}
-            ),
+            **({"referenceVideoCompression": "vpack"} if is_one_stage else {}),
         )
         assert "hasReferenceVideo" not in r2v_plain
         assert r2v_plain["alignReferenceVideoAudio"] is True
@@ -4592,18 +4638,22 @@ def test_minimax_h3_prism_extend_wire_shape_and_validation() -> None:
         assert r2v_plain["hasKeyframeImage1"] is True
         assert r2v_plain["keyframeFrameIndices"] == [72]
         assert "extendOutput" not in r2v_plain
-        if model_id == "minimax-h3-prism-int8_r2v":
+        if is_one_stage:
             assert r2v_plain["referenceVideoCompression"] == "vpack"
 
 
-async def test_minimax_h3_prism_extend_uploads_unnumbered_video_alongside_context_and_audio() -> (
-    None
-):
+@pytest.mark.parametrize(
+    "model_id",
+    ("minimax-h3-prism-int8_r2v", "minimax-h3-singularity-v3-int8_r2v"),
+)
+async def test_minimax_h3_prism_extend_uploads_unnumbered_video_alongside_context_and_audio(
+    model_id: str,
+) -> None:
     wav = b"RIFF$\x00\x00\x00WAVEfmt "
     client, keyframe = await _create_keyframe_project(
         ["ctx1", "ctx2", "aud1", "aud2", "src"],
         type="video",
-        model_id="minimax-h3-prism-int8_r2v",
+        model_id=model_id,
         positive_prompt="The scene continues smoothly.",
         number_of_media=1,
         frames=141,
@@ -4647,11 +4697,11 @@ async def test_minimax_h3_prism_extend_uploads_unnumbered_video_alongside_contex
     assert keyframe["referenceAudio2ContentType"] == "audio/wav"
     assert keyframe["extendOutput"] == "continuation"
 
-    # Non-extend Prism R2V (no extend_output) continues uploading numbered referenceVideo1.
+    # Non-extend R2V (no extend_output) continues uploading numbered referenceVideo1.
     r2v_client, r2v_keyframe = await _create_keyframe_project(
         ["refvid1"],
         type="video",
-        model_id="minimax-h3-prism-int8_r2v",
+        model_id=model_id,
         positive_prompt="Follow <Video 1>.",
         number_of_media=1,
         frames=141,
@@ -4772,9 +4822,20 @@ async def test_media_upload_url_maps_numbered_roles_and_preserves_unnumbered_rol
     ]
 
 
-async def test_minimax_h3_prism_extend_estimate_carries_video_input_without_double_counting() -> (
-    None
-):
+@pytest.mark.parametrize(
+    ("base_model", "two_stage_model"),
+    (
+        ("minimax-h3-prism-int8_r2v", "minimax-h3-prism-int8_r2v_2stage"),
+        (
+            "minimax-h3-singularity-v3-int8_r2v",
+            "minimax-h3-singularity-v3-int8_r2v_2stage",
+        ),
+    ),
+)
+async def test_minimax_h3_prism_extend_estimate_carries_video_input_without_double_counting(
+    base_model: str,
+    two_stage_model: str,
+) -> None:
     quote = {
         "quote": {
             "project": {
@@ -4806,7 +4867,7 @@ async def test_minimax_h3_prism_extend_estimate_carries_video_input_without_doub
     await api.estimate_video_cost(
         {
             **base,
-            "model": "minimax-h3-prism-int8_r2v",
+            "model": base_model,
             "reference_video": MP4,
             "extend_output": "extended",
             "reference_image_count": 3,
@@ -4815,7 +4876,7 @@ async def test_minimax_h3_prism_extend_estimate_carries_video_input_without_doub
     await api.estimate_video_cost(
         {
             **base,
-            "model": "minimax-h3-prism-int8_r2v_2stage",
+            "model": two_stage_model,
             "reference_video": MP4,
             "extend_output": "continuation",
             "reference_image_count": 2,
@@ -4824,16 +4885,16 @@ async def test_minimax_h3_prism_extend_estimate_carries_video_input_without_doub
     await api.estimate_video_cost(
         {
             **base,
-            "model": "minimax-h3-prism-int8_r2v",
+            "model": base_model,
             "has_video_input": True,
             "reference_image_count": 2,
         }
     )
-    # Non-extend Prism R2V quote (no extend_output) must not set hasVideoInput=1.
+    # Non-extend R2V quote (no extend_output) must not set hasVideoInput=1.
     await api.estimate_video_cost(
         {
             **base,
-            "model": "minimax-h3-prism-int8_r2v",
+            "model": base_model,
             "reference_video": MP4,
             "reference_image_count": 2,
             "reference_video_count": 1,
@@ -4844,16 +4905,14 @@ async def test_minimax_h3_prism_extend_estimate_carries_video_input_without_doub
         (path, {key: value for key, value in (query or {}).items() if value is not None})
         for path, query in client.socket.get_calls
     ]
-    prism_path = "/api/v1/job-video/estimate/spark/minimax-h3-prism-int8_r2v/1344/768/141/24/8/1"
-    prism_2stage_path = (
-        "/api/v1/job-video/estimate/spark/minimax-h3-prism-int8_r2v_2stage/1344/768/141/24/8/1"
-    )
+    base_path = f"/api/v1/job-video/estimate/spark/{base_model}/1344/768/141/24/8/1"
+    two_stage_path = f"/api/v1/job-video/estimate/spark/{two_stage_model}/1344/768/141/24/8/1"
     assert sent == [
-        (prism_path, {"hasVideoInput": 1, "referenceImageCount": 3}),
-        (prism_2stage_path, {"hasVideoInput": 1, "referenceImageCount": 2}),
-        (prism_path, {"hasVideoInput": 1, "referenceImageCount": 2}),
+        (base_path, {"hasVideoInput": 1, "referenceImageCount": 3}),
+        (two_stage_path, {"hasVideoInput": 1, "referenceImageCount": 2}),
+        (base_path, {"hasVideoInput": 1, "referenceImageCount": 2}),
         (
-            prism_path,
+            base_path,
             {
                 "referenceImageCount": 2,
                 "referenceVideoCount": 1,

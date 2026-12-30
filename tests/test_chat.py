@@ -1289,40 +1289,102 @@ async def test_chat_tools_forward_seedance_export_options_and_report_last_frames
 
 
 @pytest.mark.asyncio
-async def test_chat_tools_respect_explicit_prism_and_keep_it_out_of_automatic_selection() -> None:
+@pytest.mark.parametrize(
+    ("selector", "model_id", "label"),
+    (
+        ("minimax-h3-r2v-prism", "minimax-h3-prism-int8_r2v", "MiniMax H3 Prism"),
+        ("minimax-h3-r2v-prism-2stage", "minimax-h3-prism-int8_r2v_2stage", "MiniMax H3 Prism"),
+        (
+            "minimax-h3-r2v-singularity-v3",
+            "minimax-h3-singularity-v3-int8_r2v",
+            "MiniMax H3 Singularity V3",
+        ),
+        (
+            "minimax-h3-r2v-singularity-v3-2stage",
+            "minimax-h3-singularity-v3-int8_r2v_2stage",
+            "MiniMax H3 Singularity V3",
+        ),
+    ),
+)
+async def test_chat_tools_respect_explicit_prism_and_keep_it_out_of_automatic_selection(
+    selector: str,
+    model_id: str,
+    label: str,
+) -> None:
     class VideoProjects(FakeProjects):
         async def wait_for_models(self, _timeout: float) -> list[dict[str, Any]]:
             return [
+                {"id": "minimax-h3-prism-int8_r2v", "media": "video", "workerCount": 9},
                 {"id": "minimax-h3-prism-int8_r2v_2stage", "media": "video", "workerCount": 8},
+                {"id": "minimax-h3-singularity-v3-int8_r2v", "media": "video", "workerCount": 12},
+                {
+                    "id": "minimax-h3-singularity-v3-int8_r2v_2stage",
+                    "media": "video",
+                    "workerCount": 11,
+                },
                 {"id": "minimax-h3-ref2va-fp8_r2v_balanced", "media": "video", "workerCount": 1},
             ]
 
     projects = VideoProjects()
     api = ChatToolsApi(projects)  # type: ignore[arg-type]
+    # Both text-video and image-video selectors resolve the requested model.
+    assert ChatToolsApi._resolve_model("generate_video", {"videoModel": selector}) == model_id
+    assert (
+        ChatToolsApi._resolve_model(
+            "generate_video", {"videoModel": selector, "referenceImageIndices": [0]}
+        )
+        == model_id
+    )
     call = tool_call(
         "generate_video",
         json.dumps(
             {
                 "prompt": "A harbor at dusk",
-                "videoModel": "minimax-h3-r2v-prism-2stage",
+                "videoModel": selector,
                 "width": 960,
                 "height": 544,
                 "referenceImageIndices": [0],
             }
         ),
     )
-    assert not (await api.execute(call, reference_image="harbor.png"))["success"]
+    refused_filter = await api.execute(call, reference_image="harbor.png")
+    assert not refused_filter["success"]
+    assert (
+        json.loads(refused_filter["content"])["error"]
+        == f"{label} requires the Sensitive Content Filter off."
+    )
     assert projects.created == []
     assert (await api.execute(call, safe_content_filter=False, reference_image="harbor.png"))[
         "success"
     ]
-    assert projects.created[0]["modelId"] == "minimax-h3-prism-int8_r2v_2stage"
+    assert projects.created[0]["modelId"] == model_id
     assert projects.created[0]["referenceImage"] == "harbor.png"
     assert projects.created[0]["disableNSFWFilter"] is True
     assert (projects.created[0]["width"], projects.created[0]["height"]) == (960, 544)
     default_call = tool_call("generate_video", '{"prompt":"A harbor at dusk"}')
     assert (await api.execute(default_call))["success"]
     assert projects.created[1]["modelId"] == "minimax-h3-ref2va-fp8_r2v_balanced"
+
+    # When the requested mature H3 model is unavailable, refuse with model-accurate error text
+    # instead of falling back to another R2V model.
+    class UnavailableVideoProjects(FakeProjects):
+        async def wait_for_models(self, _timeout: float) -> list[dict[str, Any]]:
+            return [
+                {"id": "minimax-h3-ref2va-fp8_r2v", "media": "video", "workerCount": 5},
+                {"id": "minimax-h3-ref2va-fp8_r2v_balanced", "media": "video", "workerCount": 1},
+            ]
+
+    unavailable_projects = UnavailableVideoProjects()
+    unavailable_api = ChatToolsApi(unavailable_projects)  # type: ignore[arg-type]
+    refused_unavail = await unavailable_api.execute(
+        call, safe_content_filter=False, reference_image="harbor.png"
+    )
+    assert not refused_unavail["success"]
+    assert (
+        json.loads(refused_unavail["content"])["error"]
+        == f"The requested {label} model is unavailable."
+    )
+    assert unavailable_projects.created == []
 
     # Without an exported frame the tool result keeps its previous shape.
     projects.project.jobs = [SimpleNamespace(last_frame_url=None)]
