@@ -518,6 +518,49 @@ def test_hosted_generate_video_offers_the_fasth3_reference_selectors() -> None:
         assert "FastH3 has no R2V mode" not in video_model["description"]
 
 
+@pytest.mark.asyncio
+async def test_hosted_tools_and_chat_execute_support_forecast_cache() -> None:
+    definitions = {item["function"]["name"]: item for item in SogniTools.all}
+    for tool_name in ("generate_video", "animate_photo", "video_to_video"):
+        props = definitions[tool_name]["function"]["parameters"]["properties"]
+        assert props["forecastCache"]["enum"] == ["off", "conservative", "standard"], tool_name
+
+    projects = FakeProjects()
+    projects.wait_for_models = AsyncMock(
+        return_value=[
+            {"id": "minimax-h3-fl2va-fp8_t2v", "media": "video", "workerCount": 1},
+            {"id": "minimax-h3-ref2va-fp8_v2v_controlnet", "media": "video", "workerCount": 1},
+        ]
+    )
+    api = ChatToolsApi(projects)
+
+    # Omitted forecastCache is not added to project_params.
+    res_plain = await api.execute(
+        tool_call("generate_video", '{"prompt":"Snowy fox","videoModel":"minimax-h3-t2v"}')
+    )
+    assert res_plain["success"] is True
+    assert "forecastCache" not in projects.created[-1]
+
+    # Explicit forecastCache forwards on generate_video and video_to_video (both key styles).
+    res_gen = await api.execute(
+        tool_call(
+            "generate_video",
+            '{"prompt":"Snowy fox","videoModel":"minimax-h3-t2v","forecastCache":"conservative"}',
+        )
+    )
+    assert res_gen["success"] is True
+    assert projects.created[-1]["forecastCache"] == "conservative"
+
+    res_v2v = await api.execute(
+        tool_call(
+            "video_to_video",
+            '{"prompt":"Snowy fox","videoModel":"minimax-h3-control","forecast_cache":"standard"}',
+        )
+    )
+    assert res_v2v["success"] is True
+    assert projects.created[-1]["forecastCache"] == "standard"
+
+
 def test_direct_hosted_tool_schemas_match_standalone_golden_fingerprints() -> None:
     def sdk_key_order(value: object) -> object:
         # Mirror the SDK's case-insensitive ordering for these ASCII schema keys.

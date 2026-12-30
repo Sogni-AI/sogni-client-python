@@ -447,6 +447,28 @@ def is_minimax_h3_extend_model(model_id: str) -> bool:
     return model_id in _MINIMAX_H3_EXTEND_MODEL_IDS
 
 
+_MINIMAX_H3_FORECAST_CACHE_MODEL_IDS = frozenset(
+    {
+        "minimax-h3-fl2va-fp8_t2v",
+        "minimax-h3-fl2va-fp8_i2v",
+        "minimax-h3-fl2va-fp8_flf2v",
+        "minimax-h3-ref2va-fp8_r2v",
+        "minimax-h3-ref2va-fp8_r2v_2stage",
+        MINIMAX_H3_CONTROL_MODEL_ID,
+    }
+)
+
+
+def is_minimax_h3_forecast_cache_model(model_id: str) -> bool:
+    """True iff ``model_id`` supports opt-in ForecastCache presets (``'conservative'`` / ``'standard'``).
+
+    Covers MiniMax H3 Standard (20-step, including ``_2stage``) and ControlNet (40-step).
+    Mirrors the TypeScript ``isMinimaxH3ForecastCacheModel``.
+    """
+
+    return model_id in _MINIMAX_H3_FORECAST_CACHE_MODEL_IDS
+
+
 def is_external_video_model(model_id: str) -> bool:
     return (
         is_seedance_model(model_id)
@@ -869,6 +891,7 @@ def get_minimax_h3_frames_for_audio_duration(audio_duration_seconds: float) -> i
 
 getMinimaxH3FramesForAudioDuration = get_minimax_h3_frames_for_audio_duration
 isMinimaxH3AudioGuideModel = is_minimax_h3_audio_guide_model
+isMinimaxH3ForecastCacheModel = is_minimax_h3_forecast_cache_model
 isMinimaxH3KeyframeModel = is_minimax_h3_keyframe_model
 
 

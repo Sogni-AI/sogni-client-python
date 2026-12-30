@@ -405,6 +405,9 @@ def test_capability_surface_is_exported_from_the_package_root() -> None:
         "isVideoModel",
         "isAudioModel",
         "MINIMAX_H3_MAX_KEYFRAMES",
+        "ForecastCacheMode",
+        "is_minimax_h3_forecast_cache_model",
+        "isMinimaxH3ForecastCacheModel",
         "is_minimax_h3_keyframe_model",
         "isMinimaxH3KeyframeModel",
     ):

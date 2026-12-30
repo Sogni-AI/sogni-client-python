@@ -66,6 +66,7 @@ from .ming_layers import (
 from .personal_loras import PersonalLoras
 from .projects import (
     VIDEO_WORKFLOW_ASSETS,
+    ForecastCacheMode,
     Job,
     Project,
     ProjectsApi,
@@ -125,6 +126,7 @@ from .utils import (
     is_happywan_model,
     is_happywan_uncensored_model,
     is_minimax_h3_audio_guide_model,
+    is_minimax_h3_forecast_cache_model,
     is_minimax_h3_keyframe_model,
     is_model_artifact_model,
     is_moss_image_model,
@@ -140,6 +142,7 @@ from .utils import (
     isHappywanModel,
     isHappywanUncensoredModel,
     isMinimaxH3AudioGuideModel,
+    isMinimaxH3ForecastCacheModel,
     isMinimaxH3KeyframeModel,
     isModelArtifactModel,
     isMossImageModel,
@@ -171,7 +174,7 @@ from .worlds import (
     is_world_build_terminal,
 )
 
-__version__ = "5.116.0"
+__version__ = "5.118.0"
 
 __all__ = [
     "ACCOUNT_RESTORABLE_ERROR_CODE",
@@ -240,6 +243,7 @@ __all__ = [
     "DataEntity",
     "DecryptedMediaReader",
     "EventEmitter",
+    "ForecastCacheMode",
     "Job",
     "MediaEncryptionApi",
     "MediaEncryptionError",
@@ -278,6 +282,7 @@ __all__ = [
     "is_happywan_model",
     "is_happywan_uncensored_model",
     "is_minimax_h3_audio_guide_model",
+    "is_minimax_h3_forecast_cache_model",
     "is_minimax_h3_keyframe_model",
     "is_model_artifact_model",
     "is_model_consent_required_error",
@@ -297,6 +302,7 @@ __all__ = [
     "isHappywanModel",
     "isHappywanUncensoredModel",
     "isMinimaxH3AudioGuideModel",
+    "isMinimaxH3ForecastCacheModel",
     "isMinimaxH3KeyframeModel",
     "isModelArtifactModel",
     "isModelConsentRequiredError",

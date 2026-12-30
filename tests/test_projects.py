@@ -27,6 +27,7 @@ from sogni_client.utils import (
     is_minimax_h3_balanced_model,
     is_minimax_h3_extend_model,
     is_minimax_h3_fasth3_reference_model,
+    is_minimax_h3_forecast_cache_model,
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
     is_minimax_h3_reference_model,
@@ -4920,6 +4921,263 @@ async def test_minimax_h3_prism_extend_estimate_carries_video_input_without_doub
             },
         ),
     ]
+
+
+def test_minimax_h3_forecast_cache_models_and_request_validation() -> None:
+    supported = (
+        "minimax-h3-fl2va-fp8_t2v",
+        "minimax-h3-fl2va-fp8_i2v",
+        "minimax-h3-fl2va-fp8_flf2v",
+        "minimax-h3-ref2va-fp8_r2v",
+        "minimax-h3-ref2va-fp8_r2v_2stage",
+        "minimax-h3-ref2va-fp8_v2v_controlnet",
+    )
+    unsupported = (
+        "minimax-h3-fl2va-fp8_t2v_balanced",
+        "minimax-h3-fl2va-fp8_t2v_turbo",
+        "minimax-h3-fastvideo-int8_t2v_turbo",
+        "minimax-h3-prism-int8_r2v",
+        "minimax-h3-prism-int8_r2v_2stage",
+        "minimax-h3-singularity-v3-int8_r2v",
+        "minimax-h3-singularity-v3-int8_r2v_2stage",
+        "minimax-h3-fastvideo-omni-int8_r2v_turbo",
+        "ltx25-22b-int8_t2v_distilled",
+    )
+    for model_id in supported:
+        assert is_minimax_h3_forecast_cache_model(model_id) is True, model_id
+        assert sogni_client.isMinimaxH3ForecastCacheModel(model_id) is True, model_id
+    for model_id in unsupported:
+        assert is_minimax_h3_forecast_cache_model(model_id) is False, model_id
+        assert sogni_client.isMinimaxH3ForecastCacheModel(model_id) is False, model_id
+
+    def h3_options(steps: int = 20) -> dict[str, Any]:
+        return {
+            "type": "video",
+            "width": {"min": 480, "max": 1344, "step": 32, "default": 1344},
+            "height": {"min": 480, "max": 1344, "step": 32, "default": 768},
+            "steps": {"min": steps, "max": steps, "step": 1, "default": steps},
+            "guidance": {"min": 1, "max": 1, "step": 1, "default": 1},
+            "fps": {"allowed": [24], "default": 24},
+            "sampler": {"allowed": ["res_multistep", "euler"], "default": "res_multistep"},
+            "scheduler": {"allowed": ["simple"], "default": "simple"},
+        }
+
+    base_params: dict[str, Any] = {
+        "type": "video",
+        "modelId": "minimax-h3-fl2va-fp8_t2v",
+        "positivePrompt": "A red fox walking through snow",
+        "width": 1344,
+        "height": 768,
+        "duration": 6,
+        "fps": 24,
+        "steps": 20,
+        "numberOfMedia": 1,
+    }
+    omitted = create_job_request_message("fc-1", base_params, h3_options(20))
+    assert "forecastCache" not in omitted["keyFrames"][0]
+
+    for mode in ("conservative", "standard", "off"):
+        msg = create_job_request_message(
+            f"fc-{mode}",
+            {**base_params, "forecastCache": mode},
+            h3_options(20),
+        )
+        assert msg["keyFrames"][0]["forecastCache"] == mode
+
+    # ControlNet (40-step) also supports conservative and standard presets.
+    control_msg = create_job_request_message(
+        "fc-control",
+        {
+            **base_params,
+            "modelId": "minimax-h3-ref2va-fp8_v2v_controlnet",
+            "steps": 40,
+            "referenceVideo": MP4,
+            "controlNet": {"name": "depth"},
+            "forecastCache": "standard",
+        },
+        h3_options(40),
+    )
+    assert control_msg["keyFrames"][0]["forecastCache"] == "standard"
+
+    # Explicit 'off' is accepted on every model, including Balanced, Prism V2, and Singularity V3.
+    for model_id, extra in (
+        ("minimax-h3-fl2va-fp8_t2v_balanced", {"steps": 8}),
+        (
+            "minimax-h3-prism-int8_r2v",
+            {"steps": 8, "referenceImage": PNG, "disableNSFWFilter": True},
+        ),
+        (
+            "minimax-h3-prism-int8_r2v_2stage",
+            {"steps": 8, "referenceImage": PNG, "disableNSFWFilter": True},
+        ),
+        (
+            "minimax-h3-singularity-v3-int8_r2v",
+            {"steps": 8, "referenceImage": PNG, "disableNSFWFilter": True},
+        ),
+        (
+            "minimax-h3-singularity-v3-int8_r2v_2stage",
+            {"steps": 8, "referenceImage": PNG, "disableNSFWFilter": True},
+        ),
+    ):
+        off_msg = create_job_request_message(
+            f"fc-off-{model_id}",
+            {**base_params, "modelId": model_id, **extra, "forecastCache": "off"},
+            h3_options(extra["steps"]),
+        )
+        assert off_msg["keyFrames"][0]["forecastCache"] == "off"
+
+        for rejected_mode in ("conservative", "standard"):
+            with pytest.raises(
+                ApiError,
+                match=(
+                    f"forecastCache '{rejected_mode}' is only supported on MiniMax H3 Standard "
+                    r"\(20-step\) and MiniMax H3 Control \(40-step\) models"
+                ),
+            ):
+                create_job_request_message(
+                    f"fc-bad-{model_id}-{rejected_mode}",
+                    {**base_params, "modelId": model_id, **extra, "forecastCache": rejected_mode},
+                    h3_options(extra["steps"]),
+                )
+
+    for bad_value in ("medium", "", True, 1):
+        with pytest.raises(
+            ApiError,
+            match="forecastCache must be 'off', 'conservative', or 'standard'",
+        ):
+            create_job_request_message(
+                "fc-invalid",
+                {**base_params, "forecastCache": bad_value},
+                h3_options(20),
+            )
+
+
+@pytest.mark.asyncio
+async def test_minimax_h3_forecast_cache_estimate_and_model_options() -> None:
+    quote = {
+        "quote": {
+            "project": {
+                "costInToken": "1",
+                "costInUSD": "0.01",
+                "costInSpark": "2",
+                "costInSogni": "3",
+            }
+        }
+    }
+
+    class QuoteSocket(FakeSocket):
+        async def get(self, path: str, params: dict[str, Any] | None = None) -> Any:
+            self.get_calls.append((path, params))
+            return quote
+
+    client = FakeClient()
+    client.socket = QuoteSocket()
+    api = ProjectsApi(client)
+    base_estimate: dict[str, Any] = {
+        "tokenType": "spark",
+        "model": "minimax-h3-fl2va-fp8_t2v",
+        "width": 1344,
+        "height": 768,
+        "duration": 6,
+        "fps": 24,
+        "steps": 20,
+        "numberOfMedia": 1,
+    }
+
+    await api.estimate_video_cost(base_estimate)
+    assert "forecastCache" not in (client.socket.get_calls[-1][1] or {})
+
+    await api.estimate_video_cost({**base_estimate, "forecast_cache": "conservative"})
+    assert (client.socket.get_calls[-1][1] or {}).get("forecastCache") == "conservative"
+
+    await api.estimate_video_cost({**base_estimate, "forecastCache": "standard"})
+    assert (client.socket.get_calls[-1][1] or {}).get("forecastCache") == "standard"
+
+    await api.estimate_video_cost({**base_estimate, "forecastCache": "off"})
+    assert (client.socket.get_calls[-1][1] or {}).get("forecastCache") == "off"
+
+    calls_before = len(client.socket.get_calls)
+    for model_id, steps in (
+        ("minimax-h3-fl2va-fp8_t2v_turbo", 4),
+        ("minimax-h3-prism-int8_r2v", 8),
+        ("minimax-h3-prism-int8_r2v_2stage", 8),
+        ("minimax-h3-singularity-v3-int8_r2v", 8),
+        ("minimax-h3-singularity-v3-int8_r2v_2stage", 8),
+    ):
+        with pytest.raises(ApiError, match="only supported on MiniMax H3 Standard"):
+            await api.estimate_video_cost(
+                {**base_estimate, "model": model_id, "steps": steps, "forecastCache": "standard"}
+            )
+    with pytest.raises(
+        ApiError, match="forecastCache must be 'off', 'conservative', or 'standard'"
+    ):
+        await api.estimate_video_cost({**base_estimate, "forecastCache": "medium"})
+    assert len(client.socket.get_calls) == calls_before
+
+    # get_model_options forwards optional forecastCache tier metadata unchanged.
+    forecast_cache_meta = {
+        "allowed": ["off", "conservative", "standard"],
+        "default": "off",
+        "presets": {
+            "off": {"costMultiplier": 1},
+            "conservative": {
+                "costMultiplier": 0.88,
+                "reuseThreshold": 0.12,
+                "speedBoost": "~10-15% faster",
+            },
+            "standard": {
+                "costMultiplier": 0.75,
+                "reuseThreshold": 0.2,
+                "speedBoost": "~20-35% faster",
+            },
+        },
+    }
+    api.get_supported_models = AsyncMock(
+        return_value=[
+            {"id": "minimax-h3-fl2va-fp8_t2v", "tier": "h3-standard"},
+            {"id": "minimax-h3-fl2va-fp8_t2v_turbo", "tier": "h3-turbo"},
+        ]
+    )
+    api._get_model_tiers = AsyncMock(
+        return_value={
+            "h3-standard": {
+                "type": "video",
+                "width": {"min": 480, "max": 1344, "step": 32, "default": 1344},
+                "height": {"min": 480, "max": 1344, "step": 32, "default": 768},
+                "steps": {"min": 20, "max": 20, "default": 20},
+                "comfySampler": {"allowed": ["res_multistep"], "default": "res_multistep"},
+                "comfyScheduler": {"allowed": ["simple"], "default": "simple"},
+                "forecastCache": forecast_cache_meta,
+            },
+            "h3-turbo": {
+                "type": "video",
+                "width": {"min": 480, "max": 1344, "step": 32, "default": 1344},
+                "height": {"min": 480, "max": 1344, "step": 32, "default": 768},
+                "steps": {"min": 4, "max": 4, "default": 4},
+                "comfySampler": {"allowed": ["euler"], "default": "euler"},
+                "comfyScheduler": {"allowed": ["simple"], "default": "simple"},
+            },
+        }
+    )
+    standard_options = await api.get_model_options("minimax-h3-fl2va-fp8_t2v")
+    assert standard_options["forecastCache"] == forecast_cache_meta
+    turbo_options = await api.get_model_options("minimax-h3-fl2va-fp8_t2v_turbo")
+    assert "forecastCache" not in turbo_options
+
+    # ProjectsApi.create normalizes snake_case forecast_cache onto the wire keyFrame.
+    _client, keyframe = await _create_keyframe_project(
+        [],
+        type="video",
+        model_id="minimax-h3-fl2va-fp8_t2v",
+        positive_prompt="A red fox walking through snow",
+        number_of_media=1,
+        frames=141,
+        width=1344,
+        height=768,
+        steps=20,
+        forecast_cache="conservative",
+    )
+    assert keyframe["forecastCache"] == "conservative"
 
 
 def test_cost_estimates_carry_live_benchmark_seconds_only_when_the_server_has_samples() -> None:

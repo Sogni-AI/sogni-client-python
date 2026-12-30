@@ -98,6 +98,7 @@ from .utils import (
     is_minimax_h3_balanced_model,
     is_minimax_h3_extend_model,
     is_minimax_h3_fasth3_reference_model,
+    is_minimax_h3_forecast_cache_model,
     is_minimax_h3_keyframe_model,
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
@@ -2083,6 +2084,30 @@ def _validate_happywan_references(params: dict[str, Any]) -> None:
         raise _api_error("HappyWan requires a prompt or at least one media input.")
 
 
+ForecastCacheMode = Literal["off", "conservative", "standard"]
+FORECAST_CACHE_MODES: tuple[ForecastCacheMode, ...] = ("off", "conservative", "standard")
+
+
+def _validate_forecast_cache(value: Any, model_id: str | None = None) -> ForecastCacheMode | None:
+    """Validate optional MiniMax H3 ForecastCache preset (``'off' | 'conservative' | 'standard'``).
+
+    Omitted (``None``) stays ``None`` so existing callers remain byte-for-byte compatible.
+    ``'off'`` is accepted on every model; ``'conservative'`` and ``'standard'`` require a
+    supported MiniMax H3 Standard (20-step) or ControlNet (40-step) model.
+    """
+
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in FORECAST_CACHE_MODES:
+        raise _api_error("forecastCache must be 'off', 'conservative', or 'standard'")
+    if value != "off" and model_id and not is_minimax_h3_forecast_cache_model(model_id):
+        raise _api_error(
+            f"forecastCache '{value}' is only supported on MiniMax H3 Standard (20-step) "
+            "and MiniMax H3 Control (40-step) models"
+        )
+    return value  # type: ignore[return-value]
+
+
 def _validate_video_export_options(params: dict[str, Any]) -> None:
     """Video export options: a supported container and separate final-frame image."""
 
@@ -3291,6 +3316,11 @@ def create_job_request_message(
         if extend_output is not None:
             _validate_h3_extend_output(params)
             keyframe["extendOutput"] = extend_output
+        forecast_cache = params.get("forecastCache")
+        if forecast_cache is not None:
+            validated_forecast_cache = _validate_forecast_cache(forecast_cache, params["modelId"])
+            if validated_forecast_cache is not None:
+                keyframe["forecastCache"] = validated_forecast_cache
         if (
             params.get("watermark") is not None
             and not is_wan3_model(params["modelId"])
@@ -7132,6 +7162,8 @@ class ProjectsApi(EventEmitter):
                 options["fps"] = self._map_options(fps)
             else:
                 options["fps"] = dict(fps) if isinstance(fps, dict) else fps
+        if kind == "video" and tier.get("forecastCache"):
+            options["forecastCache"] = copy.deepcopy(tier["forecastCache"])
         for field in ("timesignature", "language", "keyscale", "vae"):
             if tier.get(field):
                 options[field] = self._map_options(tier[field])
@@ -7456,6 +7488,7 @@ class ProjectsApi(EventEmitter):
         _reject_retired_output_scale(data)
         _validate_seedance_flash_size(data)
         _validate_seedance_draft_fields(data)
+        forecast_cache = _validate_forecast_cache(data.get("forecastCache"), data["model"])
         frames = data.get("frames") or calculate_video_frames(
             data["model"], data["duration"], data["fps"]
         )
@@ -7546,6 +7579,7 @@ class ProjectsApi(EventEmitter):
                     else None
                 ),
                 **({"loraCount": active_lora_count} if active_lora_count > 0 else {}),
+                **({"forecastCache": forecast_cache} if forecast_cache is not None else {}),
                 **sam3_query,
                 # Unpinned, the job renders on the connection's network, so
                 # quote that one.

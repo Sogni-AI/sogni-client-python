@@ -1401,10 +1401,14 @@ class ChatToolsApi:
                         )
                     project_params["transparentBackground"] = True
             if media == "video":
-                # Seedance 2.5/2.6 and HappyWan export/task options; projects.create validates them.
+                # Seedance 2.5/2.6, MiniMax H3, and HappyWan export/task options;
+                # projects.create validates them.
                 return_last_frame = args.get("returnLastFrame", args.get("return_last_frame"))
                 if return_last_frame is not None:
                     project_params["returnLastFrame"] = return_last_frame
+                forecast_cache = args.get("forecastCache", args.get("forecast_cache"))
+                if forecast_cache is not None:
+                    project_params["forecastCache"] = forecast_cache
                 reference_task_type = args.get("referenceTaskType", args.get("reference_task_type"))
                 if (
                     reference_task_type is None

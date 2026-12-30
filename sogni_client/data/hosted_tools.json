@@ -388,6 +388,15 @@
                 "extend"
               ],
               "description": "HappyWan and HappyWan Prime only. Optional loose-reference operation: \"reference\" (default for loose references), \"edit\" (requires at least one reference video), or \"extend\" (requires at least one reference video). Omit for text-to-video and first/last-frame requests."
+            },
+            "forecastCache": {
+              "type": "string",
+              "enum": [
+                "off",
+                "conservative",
+                "standard"
+              ],
+              "description": "Optional ForecastCache step-caching preset for MiniMax H3 Standard 20-step models (minimax-h3-t2v, minimax-h3-r2v, minimax-h3-r2v-2stage). \"off\" (default when omitted) runs full 20-step denoising with no price change. \"conservative\" speeds up Stage 1 with a 12% Stage-1 cost discount; \"standard\" gives a larger Stage-1 speedup with a 25% Stage-1 cost discount. Only \"off\" or omitted is valid on Balanced, Turbo, FastH3, Prism, Omni, or non-H3 models."
             }
           },
           "required": [
@@ -1110,6 +1119,15 @@
             "returnLastFrame": {
               "type": "boolean",
               "description": "Seedance 2.5, Seedance 2.6, MiniMax H3 and HappyWan / HappyWan Prime only. True exports lastFrameUrl as a separate image for the next clip. Default false. No automatic extension."
+            },
+            "forecastCache": {
+              "type": "string",
+              "enum": [
+                "off",
+                "conservative",
+                "standard"
+              ],
+              "description": "Optional ForecastCache step-caching preset for MiniMax H3 Standard 20-step models (minimax-h3-i2v, minimax-h3-flf2v). \"off\" (default when omitted) runs full 20-step denoising with no price change. \"conservative\" speeds up rendering with a 12% cost discount; \"standard\" gives a larger speedup with a 25% cost discount. Only \"off\" or omitted is valid on Turbo, FastH3, or non-H3 models."
             }
           },
           "required": [
@@ -1274,6 +1292,15 @@
             "returnLastFrame": {
               "type": "boolean",
               "description": "Seedance 2.5, Seedance 2.6 and HappyWan / HappyWan Prime only. True exports lastFrameUrl as a separate image for the next clip. Default false. No automatic extension."
+            },
+            "forecastCache": {
+              "type": "string",
+              "enum": [
+                "off",
+                "conservative",
+                "standard"
+              ],
+              "description": "Optional ForecastCache step-caching preset for MiniMax H3 Control (minimax-h3-control, 40 steps). \"off\" (default when omitted) runs full 40-step denoising with no price change. \"conservative\" speeds up rendering with a 35% cost discount; \"standard\" gives a larger speedup with a 40% cost discount. Only \"off\" or omitted is valid on other video-to-video models."
             }
           },
           "required": [

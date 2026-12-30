@@ -673,6 +673,20 @@ project = await sogni.projects.create(
 )
 ```
 
+## MiniMax H3 ForecastCache
+
+MiniMax H3 Standard (20-step, including `minimax-h3-ref2va-fp8_r2v_2stage`) and
+MiniMax H3 Control (40-step) accept an optional `forecast_cache` / `forecastCache`
+step-caching preset (`is_minimax_h3_forecast_cache_model()`):
+
+- Omitted or `"off"`: full denoising steps at 1.00× price (default).
+- `"conservative"`: modest Stage-1 speedup with a discounted Stage-1 price.
+- `"standard"`: stronger Stage-1 speedup with a larger Stage-1 discount.
+
+Pass the same `forecast_cache` value to `estimate_video_cost()` to quote the
+discounted price. Only `"off"` or omitted is valid on Balanced, Turbo, FastH3,
+Prism, Singularity V3, Omni, or non-H3 models.
+
 ## MiniMax H3 Control
 
 MiniMax H3 Control (`minimax-h3-ref2va-fp8_v2v_controlnet`) makes a new video
