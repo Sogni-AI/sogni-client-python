@@ -311,7 +311,7 @@ def test_happywan_chat_routing_and_hosted_tools() -> None:
         assert "happywan-uncensored" in enum
         assert "happywan-prime-uncensored" in enum
     gv_props = by_name["generate_video"]["function"]["parameters"]["properties"]
-    assert gv_props["duration"]["maximum"] == 45
+    assert gv_props["duration"]["maximum"] == 60
     assert "21:9" in gv_props["ratio"]["enum"]
     assert gv_props["referenceTaskType"]["enum"] == ["reference", "edit", "extend"]
     ap_props = by_name["animate_photo"]["function"]["parameters"]["properties"]

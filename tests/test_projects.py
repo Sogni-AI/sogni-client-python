@@ -805,6 +805,87 @@ def test_minimax_h3_reference_request_uses_numbered_assets_and_frame_grid() -> N
     assert message["operationId"] == "H3-OP"
 
 
+@pytest.mark.parametrize(
+    ("model", "fps", "duration", "frames", "quoted", "submitted"),
+    [
+        # They disagree by more than a second: quote the longer render.
+        ("pixverse-v7", 24, 60, 73, 1441, 1441),
+        ("happywan", 24, 12, 73, 289, 289),
+        ("wan3.0-video", 30, 10, 91, 301, 301),
+        ("seedance-2-5", 24, 10, 121, 241, 241),
+        ("ltx25-22b-int8_t2v_distilled", 24, 6, 81, 145, 145),
+        ("wan_v2.2-14b-fp8_t2v", 16, 6, 49, 97, 97),
+        ("minimax-h3-fl2va-fp8_t2v", 24, 7, 124, 175, 175),
+        # Exact frames with a placeholder or rounded duration: unchanged.
+        ("pixverse-v7", 24, 5, 1441, 1441, 121),
+        ("minimax-h3-fl2va-fp8_t2v", 24, 7, 158, 158, 175),
+        ("ltx25-22b-int8_t2v_distilled", 24, 6, 137, 137, 145),
+        ("pixverse-v7", 24, 0, 120, 120, None),
+        ("pixverse-v7", 24, 6, 120, 120, 145),  # exactly one second apart
+        ("seedance-2-5", 0, 30, 97, 97, None),
+        ("ltx25-22b-int8_t2v_distilled", 6, 6, 33, 33, None),
+        ("seedance-2-5", 23.976, 6, 120, 120, None),
+        ("pixverse-v7", "24", 60, 73, 1441, None),
+        ("pixverse-v7", 24, 60, "73", 1441, None),
+        ("pixverse-v7", 24, "bad", 73, 73, None),
+        # One field only, and sources that keep their own frame count: unchanged.
+        ("pixverse-v7", 24, None, 120, 120, 120),
+        ("pixverse-v7", 24, 5, None, 121, 121),
+        ("flashvsr_v1.1_tiny_long_bf16", 24, 60, 121, 121, 121),
+        ("sam3_video_segment_fp16", 24, 60, 121, 121, None),
+    ],
+)
+async def test_video_estimate_covers_the_submitted_render(
+    model, fps, duration, frames, quoted, submitted
+):
+    """create() lets duration win over frames, so a quote may not be shorter than that render."""
+    client = FakeClient()
+    costs = dict.fromkeys(("costInToken", "costInUSD", "costInSpark", "costInSogni"), "1")
+    client.socket.get = AsyncMock(return_value={"quote": {"project": costs}})
+    size = (1344, 768) if is_minimax_h3_model(model) else (1280, 720)
+    params = {"width": size[0], "height": size[1], "fps": fps}
+    if duration is not None:
+        params["duration"] = duration
+    if frames is not None:
+        params["frames"] = frames
+    if submitted is not None:
+        upscale = model == sogni_client.FLASHVSR_VIDEO_UPSCALE_MODEL_ID
+        source = {"referenceVideo": True, "upscaleResolution": 1080} if upscale else {}
+        wire = create_job_request_message(
+            "video",
+            {
+                "type": "video",
+                "modelId": model,
+                "positivePrompt": "" if upscale else "Pan",
+                "numberOfMedia": 1,
+                **params,
+                **source,
+            },
+            model_options("video"),
+        )["keyFrames"][0]
+        assert wire["frames"] == submitted
+    await ProjectsApi(client).estimate_video_cost(model=model, token_type="spark", **params)
+    assert client.socket.get.await_args.args[0].endswith(f"/{quoted}/{fps}")
+
+
+async def test_pixverse_mixed_inputs_fail_before_upload() -> None:
+    client = FakeClient()
+    api = ProjectsApi(client)
+    api.get_model_options = AsyncMock(return_value=model_options("video"))
+    api._process_assets = AsyncMock()
+    with pytest.raises(ApiError, match="start-frame"):
+        await api.create(
+            type="video",
+            model_id="pixverse-v7",
+            positive_prompt="Pan",
+            number_of_media=1,
+            reference_image=PNG,
+            reference_audio_urls=["https://cdn.example.com/beat.mp3"],
+        )
+    api._process_assets.assert_not_awaited()
+    assert not client.socket.sent
+
+
 def test_wan3_and_seedance25_use_current_external_video_contracts() -> None:
     wan3 = create_job_request_message(
         "wan3",

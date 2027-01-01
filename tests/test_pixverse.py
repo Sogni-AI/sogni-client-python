@@ -84,6 +84,88 @@ def test_pixverse_21_9_480p_is_not_rejected_by_the_480px_minimum() -> None:
     assert (kf["width"], kf["height"], kf["ratio"]) == (992, 432, "21:9")
 
 
+def test_pixverse_random_seed_matches_omission() -> None:
+    assert _request(seed=-1) == _request()
+    assert _request(seed=0)["keyFrames"][0]["seed"] == 0
+    with pytest.raises(ApiError, match="seed"):
+        _request(seed=-2)
+
+
+@pytest.mark.parametrize(
+    ("params", "error"),
+    [
+        ({"reference_image": b"start", "reference_video": b"video"}, "start-frame"),
+        (
+            {"reference_image": b"start", "reference_image_urls": _urls("i", 1, "jpg")},
+            "start-frame",
+        ),
+        ({"positive_prompt": "", "reference_image_urls": _urls("i", 1, "jpg")}, "non-empty"),
+        ({"positive_prompt": " ", "reference_image": b"start"}, "non-empty"),
+        (
+            {"positive_prompt": "\ufeff", "reference_audio": True, "reference_video": True},
+            "non-empty",
+        ),
+        ({"reference_video_urls": _urls("v", 1, "mp4") * 2}, "duplicate"),
+        (
+            {"reference_audio_urls": ["https://cdn.example/a", " https://cdn.example/a "]},
+            "duplicate",
+        ),
+        ({"ratio": "adaptive"}, "ratio"),
+        ({"positive_prompt": "a" * 20_001}, "20000"),
+        ({"positive_prompt": "🎬" * 10_000 + "a"}, "20000"),
+    ],
+)
+def test_pixverse_admission(params, error) -> None:
+    with pytest.raises(ApiError, match=error):
+        _request(**params)
+
+
+def test_pixverse_accepts_admission_boundaries() -> None:
+    for audio in ({"reference_audio": b"clip"}, {"reference_audio_urls": _urls("a", 1, "mp3")}):
+        assert _request(positive_prompt="", **audio)["keyFrames"][0]["positivePrompt"] == ""
+    images = _urls("i", 1, "jpg") * 2
+    for ratio in ("16:9", "9:16", "4:3", "3:4", "1:1", "2:3", "3:2", "21:9"):
+        kf = _request(ratio=ratio, positive_prompt="🎬" * 10_000, reference_image_urls=images)[
+            "keyFrames"
+        ][0]
+        assert (kf["ratio"], kf["referenceImageURLs"]) == (ratio, images)
+    # Socket drops URL slots that are empty after JavaScript trim.
+    kf = _request(reference_image=b"start", reference_audio_urls=["\ufeff"])["keyFrames"][0]
+    assert kf["hasReferenceImage"] and kf["referenceAudioURLs"] == ["\ufeff"]
+
+
+@pytest.mark.parametrize("selector", ["sogni", "custom-writer"])
+def test_prompt_extend_model_wire(selector) -> None:
+    kf = _request(prompt_extend=True, prompt_extend_model=f"  {selector}\ufeff")["keyFrames"][0]
+    assert (kf["promptExtend"], kf["promptExtendModel"]) == (True, selector)
+    for absent in ({}, {"prompt_extend_model": None}):
+        assert "promptExtendModel" not in _request(**absent)["keyFrames"][0]
+
+
+@pytest.mark.parametrize("model", ["wan3.0-video", "happywan", "seedance-2-5"])
+@pytest.mark.parametrize("selector", ["sogni", "vendor", 1, None])
+def test_other_models_still_ignore_prompt_extend_model(model, selector) -> None:
+    with_selector = _request(model_id=model, prompt_extend=True, prompt_extend_model=selector)
+    assert with_selector["keyFrames"] == _request(model_id=model, prompt_extend=True)["keyFrames"]
+
+
+def test_prompt_extend_model_does_not_enable_expansion() -> None:
+    kf = _request(promptExtendModel=" Sogni ")["keyFrames"][0]
+    assert kf["promptExtendModel"] == "Sogni"
+    assert "promptExtend" not in kf
+    kf = _request(promptExtend=False, promptExtendModel=" writer ")["keyFrames"][0]
+    assert kf["promptExtend"] is False and kf["promptExtendModel"] == "writer"
+
+
+@pytest.mark.parametrize(
+    ("selector", "error"),
+    [(" vendor ", "vendor"), ("\ufeff ", "non-empty string"), (1, "non-empty string")],
+)
+def test_prompt_extend_model_validation(selector, error) -> None:
+    with pytest.raises(ApiError, match=error):
+        _request(promptExtend=True, promptExtendModel=selector)
+
+
 def test_pixverse_reference_limits() -> None:
     kf = _request(
         reference_image_urls=_urls("i", 30, "jpg"),
@@ -128,5 +210,12 @@ def test_pixverse_refuses_unsupported_requests(overrides: dict, message: str) ->
     "tool", ["generate_video", "animate_photo", "sound_to_video", "video_to_video"]
 )
 def test_pixverse_chat_selectors(tool: str) -> None:
-    for alias in ("pixverse", "pixverse-v7", "pixverse-7", "pixverse7", "pixverse-video"):
+    for alias in (
+        "pixverse",
+        "pixverse-v7",
+        "pixverse-7",
+        "pixverse7",
+        "pixversev7",
+        "pixverse-video",
+    ):
         assert ChatToolsApi._resolve_model(tool, {"videoModel": alias}) == MODEL
