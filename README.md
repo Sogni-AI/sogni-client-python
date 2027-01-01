@@ -1051,6 +1051,33 @@ project = await sogni.projects.create(
 )
 ```
 
+## PixVerse V7
+
+`pixverse-v7` makes 3 to 60 whole seconds at 24 fps, in 480p, 720p, 1080p or 2K,
+with sound in the same render. Use it three ways: text alone, one opening image
+(`reference_image`), or up to 30 images, 5 videos and 5 audio clips
+(`reference_image_urls`, `reference_video_urls`, `reference_audio_urls`). Each
+reference clip runs 3 to 30 seconds, with 30 seconds in total per type. Name them
+in the prompt as `@Image1`, `@Video1` and `@Audio1`. An opening image cannot be
+combined with other references. Seconds of reference video are added to the bill.
+
+```python
+project = await sogni.projects.create(
+    type="video",
+    network="fast",
+    token_type="spark",
+    model_id="pixverse-v7",
+    number_of_media=1,
+    positive_prompt="The character from @Image1 performs the complete dance from @Video1 .",
+    reference_image_urls=["https://example.com/character.png"],
+    reference_video_urls=["https://example.com/dance.mp4"],
+    duration=22,
+    width=1080,
+    height=1920,
+)
+urls = await project.wait_for_completion()
+```
+
 ## Reusable subscriber uploads
 
 On servers that support saved uploads, eligible subscribers reuse the same image,
