@@ -109,6 +109,7 @@ from .utils import (
     is_moss_image_model,
     is_pixal3d_model,
     is_pixal3d_multiview_model,
+    is_pixverse_model,
     is_relay_vsr_model,
     is_seedance25_model,
     is_seedance26_model,
@@ -1298,12 +1299,24 @@ _HAPPYWAN_ASSETS: dict[str, str] = {
 }
 
 
+_PIXVERSE_ASSETS: dict[str, str] = {
+    "referenceImage": "optional",
+    "referenceImageEnd": "forbidden",
+    "referenceAudio": "optional",
+    "referenceAudioIdentity": "forbidden",
+    "referenceVideo": "optional",
+    "referenceMask": "forbidden",
+}
+
+
 def _video_asset_requirements(model_id: str) -> dict[str, str] | None:
     workflow = get_video_workflow_type(model_id)
     if not workflow:
         return None
     if is_happywan_model(model_id):
         return _HAPPYWAN_ASSETS
+    if is_pixverse_model(model_id):
+        return _PIXVERSE_ASSETS
     if is_minimax_h3_control_model(model_id):
         return {
             **VIDEO_WORKFLOW_ASSETS["v2v"],
@@ -2108,6 +2121,60 @@ def _validate_forecast_cache(value: Any, model_id: str | None = None) -> Forecas
     return value  # type: ignore[return-value]
 
 
+def _validate_pixverse_references(params: dict[str, Any]) -> None:
+    """PixVerse V7 request checks, with the same messages as the JavaScript SDK."""
+
+    images = _validate_reference_array(params.get("referenceImageUrls"), "referenceImageUrls")
+    videos = _validate_reference_array(params.get("referenceVideoUrls"), "referenceVideoUrls")
+    audios = _validate_reference_array(params.get("referenceAudioUrls"), "referenceAudioUrls")
+    if params.get("referenceImageEnd"):
+        raise _api_error(
+            "PixVerse V7 does not support referenceImageEnd (end-frame / first-last-frame)."
+        )
+    if params.get("referenceFileUrl") is not None or params.get("referenceLinkUrl") is not None:
+        raise _api_error("PixVerse V7 does not support document or webpage references.")
+    if params.get("seedanceTaskType") is not None:
+        raise _api_error("PixVerse V7 does not support seedanceTaskType.")
+    if params.get("smartDuration") is not None:
+        raise _api_error(
+            "PixVerse V7 does not support smartDuration. Send an explicit whole-integer duration between 3 and 60 seconds instead."
+        )
+    if params.get("fps") is not None and params["fps"] != 24:
+        raise _api_error("PixVerse V7 output is fixed at 24 fps.")
+    duration = params.get("duration")
+    if duration is not None and (
+        isinstance(duration, bool)
+        or not isinstance(duration, (int, float))
+        or not float(duration).is_integer()
+        or not 3 <= duration <= 60
+    ):
+        raise _api_error("PixVerse V7 duration must be a whole integer between 3 and 60 seconds.")
+    generate_audio = params.get("generateAudio")
+    if generate_audio is not None and not isinstance(generate_audio, bool):
+        raise _api_error("PixVerse V7 generateAudio must be a boolean.")
+    if params.get("referenceAudioIdentity") or params.get("referenceMask"):
+        raise _api_error("PixVerse V7 does not support audio-identity or mask inputs.")
+    seed = params.get("seed")
+    if seed is not None and (
+        isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= 2_147_483_647
+    ):
+        raise _api_error("PixVerse V7 seed must be an integer from 0 through 2147483647.")
+    image_count = bool(params.get("referenceImage")) + len(images)
+    video_count = bool(params.get("referenceVideo")) + len(videos)
+    audio_count = bool(params.get("referenceAudio")) + len(audios)
+    total = image_count + video_count + audio_count
+    if image_count > 30:
+        raise _api_error("PixVerse V7 supports at most 30 reference images.")
+    if video_count > 5:
+        raise _api_error("PixVerse V7 supports at most 5 reference videos.")
+    if audio_count > 5:
+        raise _api_error("PixVerse V7 supports at most 5 reference audio clips.")
+    if total > 40:
+        raise _api_error("PixVerse V7 supports at most 40 total reference assets.")
+    if not str(params.get("positivePrompt") or "").strip() and total == 0:
+        raise _api_error("PixVerse V7 requires a prompt or at least one media input.")
+
+
 def _validate_video_export_options(params: dict[str, Any]) -> None:
     """Video export options: a supported container and separate final-frame image."""
 
@@ -2165,6 +2232,9 @@ def _validate_video_assets(params: dict[str, Any]) -> None:
     if is_happywan_model(model_id):
         _validate_happywan_references(params)
         return
+    if is_pixverse_model(model_id):
+        _validate_pixverse_references(params)
+        return
     images = _validate_reference_array(params.get("referenceImageUrls"), "referenceImageUrls")
     videos = _validate_reference_array(params.get("referenceVideoUrls"), "referenceVideoUrls")
     audios = _validate_reference_array(params.get("referenceAudioUrls"), "referenceAudioUrls")
@@ -2218,7 +2288,7 @@ def _validate_video_assets(params: dict[str, Any]) -> None:
         or params.get("referenceLinkUrl")
     ):
         raise _api_error(
-            "External reference URLs are supported only by Seedance, Wan 3, and HappyWan models."
+            "External reference URLs are supported only by Seedance, Wan 3, HappyWan, and PixVerse models."
         )
     workflow = get_video_workflow_type(model_id)
     if not workflow:
@@ -3325,6 +3395,7 @@ def create_job_request_message(
             params.get("watermark") is not None
             and not is_wan3_model(params["modelId"])
             and not is_happywan_model(params["modelId"])
+            and not is_pixverse_model(params["modelId"])
         ):
             keyframe["watermark"] = params["watermark"]
         for source, target in (
@@ -3366,7 +3437,9 @@ def create_job_request_message(
             "outpaintPosition": "outpaintPosition",
         }
         for source, target in field_map.items():
-            if source == "detailerStrength" and is_happywan_model(params["modelId"]):
+            if source == "detailerStrength" and (
+                is_happywan_model(params["modelId"]) or is_pixverse_model(params["modelId"])
+            ):
                 continue
             if params.get(source) is not None:
                 value = params[source]
@@ -3408,6 +3481,7 @@ def create_job_request_message(
                     if is_wan3_model(params["modelId"]) or is_happywan_model(params["modelId"])
                     else 3
                     if is_happyhorse_model(params["modelId"])
+                    or is_pixverse_model(params["modelId"])
                     else 4
                     if is_seedance_model(params["modelId"])
                     else 1
@@ -3415,6 +3489,8 @@ def create_job_request_message(
                 maximum = (
                     MINIMAX_H3_MAX_DURATION
                     if is_minimax_h3_model(params["modelId"])
+                    else 60
+                    if is_pixverse_model(params["modelId"])
                     else 45
                     if is_happywan_model(params["modelId"])
                     else 30
@@ -3449,7 +3525,11 @@ def create_job_request_message(
         # break the video), plus preprocess and the guidance window, which only it
         # reads, so they are sent only for that model. Without a controlNet, the
         # server runs MiniMax H3 Control with depth.
-        if params.get("controlNet") and not is_happywan_model(params["modelId"]):
+        if (
+            params.get("controlNet")
+            and not is_happywan_model(params["modelId"])
+            and not is_pixverse_model(params["modelId"])
+        ):
             control = params["controlNet"]
             is_h3_control = is_minimax_h3_control_model(params["modelId"])
             raw = {"name": control["name"]}
@@ -3477,13 +3557,14 @@ def create_job_request_message(
                         raw["preserveUnmasked"] = True
             keyframe["currentControlNetsJob"] = [raw]
         if params.get("width") and params.get("height"):
-            # Seedance and HappyWan are exempt from the 480px minimum: the server
+            # Seedance, HappyWan, and PixVerse are exempt from the 480px minimum: the server
             # reads only a ratio and a resolution band (by area) from their canvas,
             # and 21:9 480p is 992x432 (while HappyWan 21:9 1080p is 2206x946).
             if (
                 is_minimax_h3_model(params["modelId"])
                 or is_seedance_model(params["modelId"])
                 or is_happywan_model(params["modelId"])
+                or is_pixverse_model(params["modelId"])
             ):
                 keyframe["width"] = params["width"]
                 keyframe["height"] = params["height"]
@@ -3494,7 +3575,7 @@ def create_job_request_message(
                 keyframe["height"] = _validate_number(
                     params["height"], minimum=480, property_name="Video height"
                 )
-        if is_happywan_model(params["modelId"]):
+        if is_happywan_model(params["modelId"]) or is_pixverse_model(params["modelId"]):
             keyframe.pop("steps", None)
             keyframe.pop("guidanceScale", None)
             if is_happywan_uncensored_model(params["modelId"]):

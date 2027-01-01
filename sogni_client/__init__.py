@@ -132,6 +132,7 @@ from .utils import (
     is_moss_image_model,
     is_pixal3d_model,
     is_pixal3d_multiview_model,
+    is_pixverse_model,
     is_relay_vsr_model,
     is_seedream_model,
     is_segmentation_model,
@@ -148,6 +149,7 @@ from .utils import (
     isMossImageModel,
     isPixal3dModel,
     isPixal3dMultiViewModel,
+    isPixverseModel,
     isRelayVsrModel,
     isSeedreamModel,
     isSegmentationModel,
@@ -174,7 +176,7 @@ from .worlds import (
     is_world_build_terminal,
 )
 
-__version__ = "5.118.0"
+__version__ = "5.119.0"
 
 __all__ = [
     "ACCOUNT_RESTORABLE_ERROR_CODE",
@@ -281,6 +283,7 @@ __all__ = [
     "is_audio_model",
     "is_happywan_model",
     "is_happywan_uncensored_model",
+    "is_pixverse_model",
     "is_minimax_h3_audio_guide_model",
     "is_minimax_h3_forecast_cache_model",
     "is_minimax_h3_keyframe_model",
@@ -301,6 +304,7 @@ __all__ = [
     "isAudioModel",
     "isHappywanModel",
     "isHappywanUncensoredModel",
+    "isPixverseModel",
     "isMinimaxH3AudioGuideModel",
     "isMinimaxH3ForecastCacheModel",
     "isMinimaxH3KeyframeModel",

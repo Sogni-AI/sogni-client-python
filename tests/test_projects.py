@@ -4325,7 +4325,7 @@ def test_minimax_h3_extension_source_rides_the_unnumbered_reference_video_upload
         _h3_extend_frame(referenceVideoUrls=["https://example.com/source.mp4"])
     assert (
         str(caught.value)
-        == "External reference URLs are supported only by Seedance, Wan 3, and HappyWan models."
+        == "External reference URLs are supported only by Seedance, Wan 3, HappyWan, and PixVerse models."
     )
     with pytest.raises(ApiError, match="i2v workflow does not support referenceVideo"):
         _h3_extend_frame(

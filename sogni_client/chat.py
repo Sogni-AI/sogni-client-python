@@ -44,6 +44,7 @@ from .utils import (
     is_minimax_h3_prism_model,
     is_minimax_h3_reference_model,
     is_minimax_h3_singularity_v3_model,
+    is_pixverse_model,
     is_seedance26_model,
     is_seedream_model,
     is_wan3_model,
@@ -931,6 +932,11 @@ class ChatToolsApi:
         "happywan-turbo-uncensored": "happywan-prime-uncensored",
         "happywan-1.0-prime-uncensored": "happywan-prime-uncensored",
         "happywan-prime-spicy": "happywan-prime-uncensored",
+        "pixverse": "pixverse-v7",
+        "pixverse-v7": "pixverse-v7",
+        "pixverse-7": "pixverse-v7",
+        "pixverse7": "pixverse-v7",
+        "pixverse-video": "pixverse-v7",
     }
     # Spelled out rather than spread from the text map: the t2v-only aliases must
     # not leak in here, matching the JS IMAGE_VIDEO_MODEL_SELECTORS table exactly.
@@ -1000,6 +1006,11 @@ class ChatToolsApi:
         "happywan-turbo-uncensored": "happywan-prime-uncensored",
         "happywan-1.0-prime-uncensored": "happywan-prime-uncensored",
         "happywan-prime-spicy": "happywan-prime-uncensored",
+        "pixverse": "pixverse-v7",
+        "pixverse-v7": "pixverse-v7",
+        "pixverse-7": "pixverse-v7",
+        "pixverse7": "pixverse-v7",
+        "pixverse-video": "pixverse-v7",
     }
     _SOUND_VIDEO_SELECTORS = {
         "wan-s2v": "wan_v2.2-14b-fp8_s2v_lightx2v",
@@ -1049,6 +1060,11 @@ class ChatToolsApi:
         "happywan-turbo-uncensored": "happywan-prime-uncensored",
         "happywan-1.0-prime-uncensored": "happywan-prime-uncensored",
         "happywan-prime-spicy": "happywan-prime-uncensored",
+        "pixverse": "pixverse-v7",
+        "pixverse-v7": "pixverse-v7",
+        "pixverse-7": "pixverse-v7",
+        "pixverse7": "pixverse-v7",
+        "pixverse-video": "pixverse-v7",
     }
     _V2V_SELECTORS = {
         "ltx25": "ltx25-22b-int8_v2v_distilled",
@@ -1086,6 +1102,11 @@ class ChatToolsApi:
         "happywan-turbo-uncensored": "happywan-prime-uncensored",
         "happywan-1.0-prime-uncensored": "happywan-prime-uncensored",
         "happywan-prime-spicy": "happywan-prime-uncensored",
+        "pixverse": "pixverse-v7",
+        "pixverse-v7": "pixverse-v7",
+        "pixverse-7": "pixverse-v7",
+        "pixverse7": "pixverse-v7",
+        "pixverse-video": "pixverse-v7",
     }
 
     @staticmethod
@@ -1425,8 +1446,8 @@ class ChatToolsApi:
                 if is_happywan_model(model_id):
                     project_params.setdefault("width", 1920)
                     project_params.setdefault("height", 1080)
-                elif is_seedance26_model(model_id):
-                    # Seedance 2.6 models default to 720p like the JS SDK (only Flash has 480p).
+                elif is_seedance26_model(model_id) or is_pixverse_model(model_id):
+                    # Seedance 2.6 and PixVerse V7 default to 720p like the JS SDK.
                     project_params.setdefault("width", 1280)
                     project_params.setdefault("height", 720)
                 else:

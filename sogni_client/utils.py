@@ -282,6 +282,17 @@ def is_happywan_uncensored_model(model_id: str) -> bool:
     return model_id in _HAPPYWAN_UNCENSORED_VIDEO_MODEL_IDS
 
 
+def is_pixverse_model(model_id: str) -> bool:
+    """Check if a model ID is a PixVerse video model (``pixverse-v7``).
+
+    One id covers text to video, image to video from a single opening image, and
+    Fusion reference to video (up to 30 images, 5 videos, and 5 audio clips).
+    Clips are 3 to 60 whole seconds at 24 fps.
+    """
+
+    return model_id == "pixverse-v7" or model_id.startswith("pixverse-")
+
+
 def is_minimax_h3_model(model_id: str) -> bool:
     return model_id in _MINIMAX_H3_VIDEO_MODEL_IDS
 
@@ -475,6 +486,7 @@ def is_external_video_model(model_id: str) -> bool:
         or is_happyhorse_model(model_id)
         or is_wan3_model(model_id)
         or is_happywan_model(model_id)
+        or is_pixverse_model(model_id)
     )
 
 
@@ -510,6 +522,7 @@ def is_video_model(model_id: str) -> bool:
             is_happyhorse_model,
             is_wan3_model,
             is_happywan_model,
+            is_pixverse_model,
             is_minimax_h3_model,
             is_video_upscale_model,
             is_video_segmentation_model,
@@ -798,6 +811,7 @@ def requires_starting_image(model_id: str) -> bool:
 isVideoModel = is_video_model
 isHappywanModel = is_happywan_model
 isHappywanUncensoredModel = is_happywan_uncensored_model
+isPixverseModel = is_pixverse_model
 isVideoUpscaleModel = is_video_upscale_model
 isRelayVsrModel = is_relay_vsr_model
 isAudioModel = is_audio_model
@@ -902,7 +916,7 @@ def get_video_workflow_type(model_id: str) -> str | None:
         return "v2v"
     if is_video_upscale_model(model_id):
         return "upscale"
-    if is_wan3_model(model_id) or is_happywan_model(model_id):
+    if is_wan3_model(model_id) or is_happywan_model(model_id) or is_pixverse_model(model_id):
         return "t2v"
     if is_happyhorse_model(model_id):
         for kind in ("r2v", "i2v", "t2v"):
