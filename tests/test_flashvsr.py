@@ -36,7 +36,7 @@ CONTROLS = (
 )
 ONE_SOURCE = "Upscale one source video per project."
 EXTERNAL_URLS = (
-    "External reference URLs are supported only by Seedance, Wan 3, and HappyWan models."
+    "External reference URLs are supported only by Seedance, Wan 3, HappyWan, and PixVerse models."
 )
 
 # The server-advertised FlashVSR tier, as delivered in the model catalog. Its
