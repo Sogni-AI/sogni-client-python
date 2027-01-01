@@ -39,6 +39,7 @@ from .utils import (
     SEEDREAM_5_PRO_MODEL_ID,
     SEEDREAM_5_PRO_UNCENSORED_MODEL_ID,
     _is_finite_number,
+    _is_safe_integer,
     is_happywan_model,
     is_minimax_h3_model,
     is_minimax_h3_prism_model,
@@ -758,6 +759,52 @@ class ChatStream:
         return value
 
 
+def _apply_pixverse_video_options(
+    params: dict[str, Any], args: dict[str, Any], options: dict[str, Any]
+) -> None:
+    args = normalize_params(args)
+    if isinstance(args.get("generateAudio"), bool):
+        params["generateAudio"] = args["generateAudio"]
+    # A named resolution selects a billing tier. Explicit pixels take precedence.
+    target = args.get("targetResolution")
+    if "width" not in params and "height" not in params and _is_safe_integer(target):
+        widths = {480: 854, 720: 1280, 1080: 1920, 1440: 2560}
+        if target in widths:
+            params["width"], params["height"] = widths[target], int(target)
+
+    context = normalize_params(options.get("mediaContext"))
+    for kind, generated, uploaded in (
+        ("Image", "images", "uploadedImages"),
+        ("Video", "videos", "uploadedVideos"),
+        ("Audio", "audio", "uploadedAudio"),
+    ):
+        field = f"reference{kind}"
+        indices = args.get(f"{field}Indices", [])
+        if not isinstance(indices, list) or not all(_is_safe_integer(i) for i in indices):
+            raise ValueError(f"{field}Indices must contain only integer media indices.")
+        urls = []
+        for index in indices:
+            source = context.get(uploaded if index < 0 else generated) or []
+            slot = int(-index - 1 if index < 0 else index)
+            value = source[slot] if isinstance(source, list) and slot < len(source) else None
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{kind} media index {index} is unavailable in mediaContext.")
+            inline = _split_base64_data_uri(value.strip())
+            if inline is None:
+                urls.append(value)
+                continue
+            # One uploaded image alone is the opening frame. It is never a loose Fusion image.
+            # Socket places the single uploaded clip before that kind's URLs.
+            opening_frame = kind == "Image" and len(indices) == 1
+            if (kind == "Image" and not opening_frame) or urls or field in params:
+                raise ValueError(
+                    f"Use HTTPS {kind.lower()} URLs to preserve Fusion reference order."
+                )
+            params[field] = base64.b64decode(inline[1], validate=True)
+        if urls:
+            params[f"{field}Urls"] = urls
+
+
 class ChatToolsApi:
     """Executes the six tools that directly map to Supernet projects."""
 
@@ -936,6 +983,7 @@ class ChatToolsApi:
         "pixverse-v7": "pixverse-v7",
         "pixverse-7": "pixverse-v7",
         "pixverse7": "pixverse-v7",
+        "pixversev7": "pixverse-v7",
         "pixverse-video": "pixverse-v7",
     }
     # Spelled out rather than spread from the text map: the t2v-only aliases must
@@ -1010,6 +1058,7 @@ class ChatToolsApi:
         "pixverse-v7": "pixverse-v7",
         "pixverse-7": "pixverse-v7",
         "pixverse7": "pixverse-v7",
+        "pixversev7": "pixverse-v7",
         "pixverse-video": "pixverse-v7",
     }
     _SOUND_VIDEO_SELECTORS = {
@@ -1064,6 +1113,7 @@ class ChatToolsApi:
         "pixverse-v7": "pixverse-v7",
         "pixverse-7": "pixverse-v7",
         "pixverse7": "pixverse-v7",
+        "pixversev7": "pixverse-v7",
         "pixverse-video": "pixverse-v7",
     }
     _V2V_SELECTORS = {
@@ -1106,6 +1156,7 @@ class ChatToolsApi:
         "pixverse-v7": "pixverse-v7",
         "pixverse-7": "pixverse-v7",
         "pixverse7": "pixverse-v7",
+        "pixversev7": "pixverse-v7",
         "pixverse-video": "pixverse-v7",
     }
 
@@ -1322,6 +1373,8 @@ class ChatToolsApi:
                         "No compatible audio models currently available on the network"
                     )
             available = {model.get("id") for model in candidates}
+            if media == "video" and requested == "pixverse-v7" and requested not in available:
+                return self._error(tool_call, "The requested PixVerse V7 model is unavailable.")
             if mature_h3 and options.get("safeContentFilter") is not False:
                 return self._error(
                     tool_call, f"{mature_h3_label} requires the Sensitive Content Filter off."
@@ -1443,6 +1496,8 @@ class ChatToolsApi:
                     project_params["ratio"] = args["ratio"]
                 project_params.setdefault("fps", 30 if is_wan3_model(model_id) else 24)
                 project_params.setdefault("duration", 6 if is_minimax_h3_model(model_id) else 5)
+                if model_id == "pixverse-v7":
+                    _apply_pixverse_video_options(project_params, args, options)
                 if is_happywan_model(model_id):
                     project_params.setdefault("width", 1920)
                     project_params.setdefault("height", 1080)

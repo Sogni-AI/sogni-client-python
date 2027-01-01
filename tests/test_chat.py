@@ -256,6 +256,141 @@ async def test_generate_video_refuses_happyhorse_and_prefers_minimax_h3_for_r2v_
     assert projects.created[0]["modelId"] == "minimax-h3-ref2va-fp8_r2v"
 
 
+def _pixverse_projects(*, available=True):
+    projects = FakeProjects()
+    models = [{"id": "ltx25-22b-int8_t2v_distilled", "media": "video", "workerCount": 10}]
+    if available:
+        models.append({"id": "pixverse-v7", "media": "video", "workerCount": 1})
+    projects.wait_for_models = AsyncMock(return_value=models)
+    return projects
+
+
+@pytest.mark.parametrize(
+    ("args", "size"),
+    [
+        ({"targetResolution": 480}, (854, 480)),
+        ({"targetResolution": 1080}, (1920, 1080)),
+        ({"targetResolution": 1440}, (2560, 1440)),
+        ({"width": 1000, "height": 1000, "targetResolution": 480}, (1000, 1000)),
+        ({}, (1280, 720)),
+    ],
+)
+async def test_pixverse_chat_resolution(args, size):
+    projects = _pixverse_projects()
+    call = tool_call(
+        "generate_video",
+        json.dumps({"videoModel": "pixverse", "prompt": "Pan", "duration": 5, **args}),
+    )
+    assert (await ChatToolsApi(projects).execute(call))["success"]
+    params = projects.created[0]
+    assert (params["width"], params["height"]) == size
+    assert "generateAudio" not in params
+
+
+@pytest.mark.parametrize("alias", ["pixversev7", "pixverse"])
+async def test_pixverse_chat_alias_and_silent_fusion(alias):
+    projects = _pixverse_projects()
+    args = {
+        "videoModel": alias,
+        "prompt": "Follow @Video1",
+        "generateAudio": False,
+        "referenceImageIndices": [-1, 0],
+        "referenceVideoIndices": [0, -2],
+        "referenceAudioIndices": [-1],
+    }
+    context = {
+        "images": ["https://cdn.example/result.jpg"],
+        "uploadedImages": ["https://cdn.example/upload.jpg"],
+        "videos": ["https://cdn.example/result.mp4"],
+        "uploadedVideos": ["https://cdn.example/a.mp4", "https://cdn.example/b.mp4"],
+        "uploadedAudio": ["https://cdn.example/beat.mp3"],
+    }
+    call = tool_call("generate_video", json.dumps(args))
+    result = await ChatToolsApi(projects).execute(call, media_context=context)
+    assert result["success"]
+    params = projects.created[0]
+    assert params["modelId"] == "pixverse-v7"
+    assert params["referenceImageUrls"] == context["uploadedImages"] + context["images"]
+    assert params["referenceVideoUrls"] == context["videos"] + context["uploadedVideos"][1:]
+    assert params["referenceAudioUrls"] == context["uploadedAudio"]
+    assert params["generateAudio"] is False
+
+
+async def test_pixverse_chat_audio_only():
+    projects = _pixverse_projects()
+    call = tool_call(
+        "generate_video",
+        '{"videoModel":"pixverse","prompt":"","generateAudio":false,"referenceAudioIndices":[0]}',
+    )
+    audio = ["https://cdn.example/result.mp3"]
+    result = await ChatToolsApi(projects).execute(call, {"mediaContext": {"audio": audio}})
+    assert result["success"]
+    assert projects.created[0]["generateAudio"] is False
+    assert projects.created[0]["referenceAudioUrls"] == audio
+
+
+@pytest.mark.parametrize("indices", [[-1, 0], [0, -1]])
+async def test_pixverse_chat_inline_reference_order(indices):
+    projects = _pixverse_projects()
+    args = {"videoModel": "pixverse", "prompt": "Pan", "referenceVideoIndices": indices}
+    context = {
+        "uploadedVideos": ["data:video/mp4;base64,Y2xpcA=="],
+        "videos": ["https://cdn.example/result.mp4"],
+    }
+    result = await ChatToolsApi(projects).execute(
+        tool_call("generate_video", json.dumps(args)), media_context=context
+    )
+    if indices[0] == -1:
+        assert result["success"]
+        assert projects.created[0]["referenceVideo"] == b"clip"
+        assert projects.created[0]["referenceVideoUrls"] == context["videos"]
+    else:
+        assert not result["success"]
+        assert "order" in result["error"]
+        assert not projects.created
+
+
+async def test_pixverse_chat_single_uploaded_image_is_the_opening_frame():
+    args = {"videoModel": "pixverse", "prompt": "Pan", "referenceImageIndices": [-1]}
+    context = {"uploadedImages": ["data:image/png;base64,Y2xpcA=="]}
+    projects = _pixverse_projects()
+    result = await ChatToolsApi(projects).execute(
+        tool_call("generate_video", json.dumps(args)), media_context=context
+    )
+    assert result["success"]
+    assert projects.created[0]["referenceImage"] == b"clip"
+    assert "referenceImageUrls" not in projects.created[0]
+
+
+@pytest.mark.parametrize("available", [False, True])
+async def test_pixverse_chat_unavailable_model_or_upload(available):
+    projects = _pixverse_projects(available=available)
+    call = tool_call(
+        "generate_video",
+        '{"videoModel":"pixverse-v7","prompt":"Pan","referenceImageIndices":[-1]}',
+    )
+    result = await ChatToolsApi(projects).execute(
+        call, media_context={"images": ["https://cdn.example/result.jpg"]}
+    )
+    assert not result["success"]
+    assert ("-1" if available else "PixVerse V7") in result["error"]
+    assert "unavailable" in result["error"]
+    assert not projects.created
+
+
+def test_hosted_pixverse_video_tools():
+    definitions = {item["function"]["name"]: item["function"] for item in SogniTools.all}
+    for name in ("generate_video", "animate_photo"):
+        props = definitions[name]["parameters"]["properties"]
+        assert props["duration"]["maximum"] == 60
+        assert "pixverse-v7" in props["videoModel"]["enum"]
+        assert {"2:3", "3:2"} <= set(props["ratio"]["enum"])
+        assert "PixVerse V7" in props["targetResolution"]["description"]
+    for name in ("video_to_video", "extend_video", "replace_video_segment"):
+        props = definitions[name]["parameters"]["properties"]
+        assert "pixverse-v7" not in props["videoModel"]["enum"]
+
+
 def test_direct_video_to_video_does_not_route_wan3_as_an_edit_model() -> None:
     assert ChatToolsApi._resolve_model("video_to_video", {"videoModel": "wan3"}) is None
     assert ChatToolsApi._resolve_model("video_to_video", {"videoModel": "wan3.0-video"}) is None

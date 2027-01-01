@@ -121,6 +121,7 @@ from .utils import (
     is_video_upscale_model,
     is_wan3_enhanced_model,
     is_wan3_model,
+    is_wan_model,
     kandinsky_tile_count,
     new_id,
     normalize_params,
@@ -2121,12 +2122,20 @@ def _validate_forecast_cache(value: Any, model_id: str | None = None) -> Forecas
     return value  # type: ignore[return-value]
 
 
-def _validate_pixverse_references(params: dict[str, Any]) -> None:
-    """PixVerse V7 request checks, with the same messages as the JavaScript SDK."""
+_PIXVERSE_RATIOS = ("16:9", "9:16", "4:3", "3:4", "1:1", "2:3", "3:2", "21:9")
 
-    images = _validate_reference_array(params.get("referenceImageUrls"), "referenceImageUrls")
-    videos = _validate_reference_array(params.get("referenceVideoUrls"), "referenceVideoUrls")
-    audios = _validate_reference_array(params.get("referenceAudioUrls"), "referenceAudioUrls")
+
+def _validate_pixverse_references(params: dict[str, Any]) -> None:
+    """Check PixVerse V7 inputs before uploading any assets."""
+
+    def reference_urls(field: str) -> list[str]:
+        # Match Socket's trim and blank filtering without rewriting the wire URLs.
+        urls = _validate_reference_array(params.get(field), field)
+        return [trimmed for url in urls if (trimmed := url.strip(_JS_WHITESPACE))]
+
+    images = reference_urls("referenceImageUrls")
+    videos = reference_urls("referenceVideoUrls")
+    audios = reference_urls("referenceAudioUrls")
     if params.get("referenceImageEnd"):
         raise _api_error(
             "PixVerse V7 does not support referenceImageEnd (end-frame / first-last-frame)."
@@ -2156,9 +2165,11 @@ def _validate_pixverse_references(params: dict[str, Any]) -> None:
         raise _api_error("PixVerse V7 does not support audio-identity or mask inputs.")
     seed = params.get("seed")
     if seed is not None and (
-        isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed <= 2_147_483_647
+        isinstance(seed, bool) or not isinstance(seed, int) or not -1 <= seed <= 2_147_483_647
     ):
-        raise _api_error("PixVerse V7 seed must be an integer from 0 through 2147483647.")
+        raise _api_error(
+            "PixVerse V7 seed must be -1 (random) or an integer from 0 through 2147483647."
+        )
     image_count = bool(params.get("referenceImage")) + len(images)
     video_count = bool(params.get("referenceVideo")) + len(videos)
     audio_count = bool(params.get("referenceAudio")) + len(audios)
@@ -2171,8 +2182,24 @@ def _validate_pixverse_references(params: dict[str, Any]) -> None:
         raise _api_error("PixVerse V7 supports at most 5 reference audio clips.")
     if total > 40:
         raise _api_error("PixVerse V7 supports at most 40 total reference assets.")
-    if not str(params.get("positivePrompt") or "").strip() and total == 0:
-        raise _api_error("PixVerse V7 requires a prompt or at least one media input.")
+    if params.get("referenceImage") and (images or video_count or audio_count):
+        raise _api_error("PixVerse V7 cannot combine a start-frame image with Fusion references.")
+    if params.get("ratio") is not None and params["ratio"] not in _PIXVERSE_RATIOS:
+        raise _api_error(f"PixVerse V7 ratio must be one of {', '.join(_PIXVERSE_RATIOS)}.")
+    prompt = params.get("positivePrompt")
+    if not isinstance(prompt, str):
+        prompt = ""
+    # Socket checks JavaScript string length (UTF-16 code units) before trimming.
+    if len(prompt.encode("utf-16-le", "surrogatepass")) // 2 > 20_000:
+        raise _api_error("PixVerse V7 prompt must be 20000 characters or fewer.")
+    audio_only = audio_count > 0 and image_count == video_count == 0
+    if not audio_only and not prompt.strip(_JS_WHITESPACE):
+        raise _api_error(
+            "PixVerse V7 requires a non-empty prompt unless audio-only Fusion is used."
+        )
+    for kind, urls in (("videos", videos), ("audio clips", audios)):
+        if len(set(urls)) != len(urls):
+            raise _api_error(f"PixVerse V7 reference {kind} must not contain duplicate URLs.")
 
 
 def _validate_video_export_options(params: dict[str, Any]) -> None:
@@ -2199,6 +2226,17 @@ def _validate_video_export_options(params: dict[str, Any]) -> None:
 
 def _validate_video_assets(params: dict[str, Any]) -> None:
     model_id = params["modelId"]
+    # Other models have always ignored this field here, so only PixVerse V7 checks and sends it.
+    selector = params.get("promptExtendModel")
+    if selector is not None and is_pixverse_model(model_id):
+        if not isinstance(selector, str) or not selector.strip(_JS_WHITESPACE):
+            raise _api_error("promptExtendModel must be a non-empty string when provided.")
+        if selector.strip(_JS_WHITESPACE) == "vendor":
+            raise _api_error(
+                f'promptExtendModel: "vendor" is not supported for {model_id}. '
+                'Use promptExtend: true with promptExtendModel: "sogni" (or omit promptExtendModel) '
+                "for Sogni Screenwriter expansion."
+            )
     _validate_video_export_options(params)
     if params.get("referenceTaskType") is not None and not is_happywan_model(model_id):
         raise _api_error("referenceTaskType is supported only by HappyWan and HappyWan Prime.")
@@ -3411,6 +3449,8 @@ def create_job_request_message(
                 continue
             if params.get(source) is not None:
                 keyframe[target] = params[source]
+        if params.get("promptExtendModel") is not None and is_pixverse_model(params["modelId"]):
+            keyframe["promptExtendModel"] = params["promptExtendModel"].strip(_JS_WHITESPACE)
         if params.get("seedanceDraft") is True:
             keyframe["seedanceDraft"] = True
         if "seedanceDraftJobId" in params:
@@ -3578,7 +3618,9 @@ def create_job_request_message(
         if is_happywan_model(params["modelId"]) or is_pixverse_model(params["modelId"]):
             keyframe.pop("steps", None)
             keyframe.pop("guidanceScale", None)
-            if is_happywan_uncensored_model(params["modelId"]):
+            if is_happywan_uncensored_model(params["modelId"]) or (
+                is_pixverse_model(params["modelId"]) and params.get("seed") == -1
+            ):
                 keyframe.pop("seed", None)
         keyframe["comfySampler"] = _validate_option(params.get("sampler"), options, "sampler")
         keyframe["comfyScheduler"] = _validate_option(params.get("scheduler"), options, "scheduler")
@@ -5000,6 +5042,35 @@ class _PendingPremiumSparkSwitch:
         self.project_id = project_id
         self.result = result
         self.settle = settle
+
+
+def _estimate_frames(data: dict[str, Any]) -> int:
+    """Frames to quote, as before: ``frames`` when given, otherwise from ``duration``.
+
+    ``projects.create()`` lets ``duration`` win when a caller sends both, so when the two differ by
+    more than a second the longer one is quoted. A render can then never cost more than its quote.
+    Upscales and video selection keep their source frame count.
+    """
+
+    model, frames = data["model"], data.get("frames")
+    if not frames:
+        return calculate_video_frames(model, data["duration"], data["fps"])
+    if is_video_upscale_model(model) or is_video_segmentation_model(model):
+        return frames
+    default_fps = 30 if is_wan3_model(model) else 16 if is_wan_model(model) else 24
+    try:
+        duration = float(data.get("duration") or 0)
+        fps = float(default_fps if data.get("fps") is None else data["fps"])
+        frame_count = float(frames)
+    except (TypeError, ValueError):
+        return frames
+    one_second = default_fps if is_wan3_model(model) or is_wan_model(model) else fps
+    if not duration > 0 or not one_second > 0 or not math.isfinite(duration):
+        return frames
+    # A duration rounded up from exact frames is less than a second longer, so it changes nothing.
+    if not duration - frame_count / one_second > 1:
+        return frames
+    return max(int(frame_count), calculate_video_frames(model, duration, fps))
 
 
 class ProjectsApi(EventEmitter):
@@ -7570,9 +7641,7 @@ class ProjectsApi(EventEmitter):
         _validate_seedance_flash_size(data)
         _validate_seedance_draft_fields(data)
         forecast_cache = _validate_forecast_cache(data.get("forecastCache"), data["model"])
-        frames = data.get("frames") or calculate_video_frames(
-            data["model"], data["duration"], data["fps"]
-        )
+        frames = _estimate_frames(data)
         path: list[Any] = [
             data["tokenType"],
             data["model"],
